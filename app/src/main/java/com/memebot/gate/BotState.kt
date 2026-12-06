@@ -14,6 +14,7 @@ import java.util.Locale
 object BotState {
     @Volatile var running = false
     @Volatile var status: Status? = null
+    @Volatile var phase: String = "Durdu"
     private val logs = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val prices = HashMap<String, ArrayDeque<Double>>()
@@ -85,4 +86,34 @@ class Prefs(ctx: Context) {
             loopSeconds = num("loop", d.loopSeconds.toDouble()).toInt().coerceAtLeast(2),
         )
     }
+}
+
+/** Uygulama çökerse hatayı dosyaya yazar; bir sonraki açılışta ekranda gösterilir. */
+object CrashLog {
+    private const val FILE = "crash.txt"
+
+    fun install(ctx: Context) {
+        val app = ctx.applicationContext
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            save(app, e, t.name)
+            prev?.uncaughtException(t, e)
+        }
+    }
+
+    fun save(ctx: Context, e: Throwable, thread: String = Thread.currentThread().name) {
+        try {
+            val sw = java.io.StringWriter()
+            e.printStackTrace(java.io.PrintWriter(sw))
+            java.io.File(ctx.filesDir, FILE).writeText(
+                "Zaman: ${java.util.Date()}\nThread: $thread\nAndroid: ${android.os.Build.VERSION.SDK_INT} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n\n" +
+                    sw.toString().take(6000))
+        } catch (_: Throwable) {}
+    }
+
+    /** Kayıtlı hata varsa döndürür ve siler. */
+    fun take(ctx: Context): String? = try {
+        val f = java.io.File(ctx.filesDir, FILE)
+        if (f.exists()) f.readText().also { f.delete() } else null
+    } catch (_: Throwable) { null }
 }

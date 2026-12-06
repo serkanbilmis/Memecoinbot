@@ -102,8 +102,15 @@ class MainActivity : Activity() {
     private lateinit var liveSwitch: Switch
     private lateinit var closeSwitch: Switch
 
+    private var refreshErrorShown = false
+
     private val refresher = object : Runnable {
-        override fun run() { try { refresh() } catch (_: Exception) {}; ui.postDelayed(this, 1000) }
+        override fun run() {
+            try { refresh() } catch (e: Exception) {
+                if (!refreshErrorShown) { refreshErrorShown = true; BotState.log("Ekran hatası: ${e.javaClass.simpleName}: ${e.message}") }
+            }
+            ui.postDelayed(this, 1000)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,6 +127,26 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        CrashLog.take(this)?.let { report ->
+            BotState.log("Önceki çalıştırmada hata oluştu:\n$report")
+            showError("Uygulama son çalıştırmada hata verdi", report)
+        }
+    }
+
+    private fun showError(title: String, detail: String) {
+        val tv = text(detail, 11f, C.text).apply {
+            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Kopyala") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("hata", detail))
+                Toast.makeText(this, "Kopyalandı — Claude'a yapıştırın", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
     }
 
     override fun onResume() { super.onResume(); ui.post(refresher) }
@@ -507,8 +534,27 @@ class MainActivity : Activity() {
     }
 
     private fun startBot() {
-        startForegroundService(Intent(this, BotService::class.java))
-        Toast.makeText(this, "Bot başlatıldı", Toast.LENGTH_SHORT).show()
+        BotState.log("Başlat'a basıldı, servis isteniyor...")
+        BotState.phase = "Başlatılıyor"
+        try {
+            startForegroundService(Intent(this, BotService::class.java))
+        } catch (e: Throwable) {
+            BotState.log("Servis başlatılamadı: ${e.javaClass.simpleName}: ${e.message}")
+            try {
+                startService(Intent(this, BotService::class.java))
+            } catch (e2: Throwable) {
+                BotState.phase = "Durdu"
+                showError("Bot başlatılamadı", "${e.javaClass.name}: ${e.message}\n\n${e2.javaClass.name}: ${e2.message}")
+                return
+            }
+        }
+        Toast.makeText(this, "Bot başlatılıyor...", Toast.LENGTH_SHORT).show()
+        ui.postDelayed({
+            if (!BotState.running) {
+                BotState.phase = "Durdu"
+                showError("Bot başlamadı", "Servis 5 saniye içinde başlamadı. Son kayıtlar:\n\n" + BotState.logText().take(3000))
+            }
+        }, 5000)
     }
 
     private fun requestBatteryExemption() {
@@ -532,9 +578,16 @@ class MainActivity : Activity() {
         val running = BotState.running
         val st = BotState.status
 
-        statusPill.text = if (running) "● Çalışıyor" else "○ Durdu"
-        statusPill.setTextColor(if (running) C.green else C.sub)
-        statusPill.background = rounded(if (running) C.greenBg else C.line, dpf(50))
+        val phase = if (running) BotState.phase else if (BotState.phase == "Başlatılıyor") "Başlatılıyor" else "Durdu"
+        val (pfg, pbg) = when (phase) {
+            "Çalışıyor" -> C.green to C.greenBg
+            "Bağlantı hatası" -> C.red to C.redBg
+            "Durdu" -> C.sub to C.line
+            else -> C.amber to C.amberBg
+        }
+        statusPill.text = (if (phase == "Durdu") "○ " else "● ") + phase
+        statusPill.setTextColor(pfg)
+        statusPill.background = rounded(pbg, dpf(50))
 
         startText.text = if (running) "Botu Durdur" else "Botu Başlat"
         startIcon.setImageResource(if (running) R.drawable.ic_stop else R.drawable.ic_play)
