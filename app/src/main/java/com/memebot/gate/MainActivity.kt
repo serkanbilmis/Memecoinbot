@@ -837,6 +837,24 @@ class MainActivity : Activity() {
             }
             risk.addView(row)
         }
+        val budgetNote = mono("", 11f, C.cyan, true).apply { setPadding(0, dp(10), 0, 0) }
+        risk.addView(budgetNote)
+        fun updateBudgetNote() {
+            val v = parseAmount(fields["budget"]!!.text.toString())
+            val mp = parseAmount(fields["max_pos"]!!.text.toString())?.toInt()?.coerceIn(1, 10) ?: 5
+            if (v == null) { budgetNote.text = "bütçe anlaşılamadı"; budgetNote.setTextColor(C.red); return }
+            budgetNote.text = "anlaşılan bütçe: ${"%,.2f".format(v)} USDT · işlem başına ~${"%,.2f".format(v / mp)} USDT" +
+                (if (v > 100_000) "\n⚠ çok yüksek; gerçek modda bu kadar parayı riske atmak istediğinizden emin olun" else "")
+            budgetNote.setTextColor(if (v > 100_000) C.amber else C.cyan)
+        }
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { updateBudgetNote() }
+        }
+        fields["budget"]!!.addTextChangedListener(watcher)
+        fields["max_pos"]!!.addTextChangedListener(watcher)
+        updateBudgetNote()
         body.addView(risk)
 
         label(body, "STRATEJİ")
@@ -864,6 +882,7 @@ class MainActivity : Activity() {
             flagSwitches[key] = sw; row.addView(sw); strat.addView(row)
         }
         fsw("atr_stops", "Oynaklığa göre zarar kes / kâr al", "coinin ATR'sine göre ayarlanır (sabit % yerine)", d.atrStops)
+        fsw("early_exits", "Erken çıkış sinyalleri", "\"trend bozuldu\" ve \"ters mum\" ile hedeften önce sat (önerilmez: işlemleri küçük zararla keser)", d.earlyExits)
         fsw("htf", "1 saatlik trend filtresi", "sadece 1 saatlik grafikte trend yukarıyken al", d.htfTrend)
         fsw("pullback", "Geri çekilme bekle", "pompanın tepesinden alma; EMA21 üstünde geri çekilmede al", d.requirePullback)
         fsw("market_filter", "Piyasa filtresi", "BTC düşerken veya satıcılar baskınken alım yapma", d.marketFilter)
@@ -949,7 +968,7 @@ class MainActivity : Activity() {
         }
         liveSwitch = sw("Gerçek işlem", "kapalıyken sanal parayla çalışır", prefs.live)
         run.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 8, bottom = 8))
-        closeSwitch = sw("Durdurunca sat", "bot durunca açık pozisyonları kapat", prefs.closeOnStop)
+        closeSwitch = sw("Durdurunca sat", "kapalıyken pozisyonlar kayıtlı kalır, bot yeniden başlayınca yönetmeye devam eder", prefs.closeOnStop)
         body.addView(run)
 
         body.addView(text("Kaydet", 16f, Color.BLACK, true).apply {
@@ -1092,10 +1111,28 @@ class MainActivity : Activity() {
         fc.addView(mono(note, 10.5f, C.amber).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
         btResult.addView(fc)
 
+        fun cmpCard(title: String, rows: List<Pair<String, BtResult>>, col: Int) {
+            if (rows.isEmpty()) return
+            val cc = vbox().apply {
+                background = rounded(alpha(col, 0x10), dpf(10), dp(1), alpha(col, 0x66)); setPadding(dp(10), dp(8), dp(10), dp(8)); layoutParams = lp(top = 10)
+            }
+            cc.addView(mono(title, 11f, col, true))
+            for ((name, r) in rows) {
+                val rr = hbox().apply { setPadding(0, dp(5), 0, dp(3)) }
+                rr.addView(mono(name, 11.5f, C.text, true), LinearLayout.LayoutParams(0, W, 1f))
+                rr.addView(mono("${r.trades} işl · %${r.winRate.toInt()} · ", 10.5f, C.sub))
+                rr.addView(mono("%+.2f%%".format(r.totalPct), 11.5f, C.pnl(r.totalPct), true))
+                cc.addView(rr)
+            }
+            btResult.addView(cc)
+        }
+        cmpCard("EMİR TÜRÜ (en iyi ayarla)", rep.orders, C.cyan)
+        cmpCard("ERKEN ÇIKIŞ (en iyi ayarla)", rep.exitsCmp, C.purple)
+
         val worst = rep.current.byReason.firstOrNull()
         btResult.addView(mono(
             (if (worst != null) "Mevcut ayarda en çok zarar: ${worst.reason} (${worst.count} işlem). " else "") +
-            "Dikkat: geçmişte iyi çalışan ayar gelecekte de çalışacak demek değildir. Önce sanal modda deneyin.",
+            "Limit emir testte artık sadece fiyat emrin altına inerse doluyor (gerçekteki gibi). Dikkat: geçmişte iyi çalışan ayar gelecekte de çalışacak demek değildir. Önce sanal modda deneyin.",
             10.5f, C.faint).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
         btBest = rep.ranked.firstOrNull()?.takeIf { it.trades > 0 }
         btApply.visibility = if (btBest != null) View.VISIBLE else View.GONE

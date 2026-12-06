@@ -68,7 +68,7 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("keep_screen", true)
         set(v) = p.edit().putBoolean("keep_screen", v).apply()
     var closeOnStop: Boolean
-        get() = p.getBoolean("close_on_stop", true)
+        get() = p.getBoolean("close_on_stop", false)
         set(v) = p.edit().putBoolean("close_on_stop", v).apply()
 
     fun flag(key: String, def: Boolean) = p.getBoolean(key, def)
@@ -86,7 +86,7 @@ class Prefs(ctx: Context) {
         get() = p.getString("timeframe", "5m") ?: "5m"
         set(v) = p.edit().putString("timeframe", v).apply()
 
-    fun num(key: String, def: Double): Double = p.getString(key, null)?.replace(',', '.')?.toDoubleOrNull() ?: def
+    fun num(key: String, def: Double): Double = p.getString(key, null)?.let { parseAmount(it) } ?: def
     fun setNum(key: String, v: String) = p.edit().putString(key, v).apply()
 
     fun config(): Config {
@@ -100,6 +100,7 @@ class Prefs(ctx: Context) {
             trailingStopPct = num("trail", d.trailingStopPct),
             maxHoldMinutes = num("hold", d.maxHoldMinutes),
             minScore = num("min_score", d.minScore),
+            earlyExits = flag("early_exits", d.earlyExits),
             dailyMaxLossPct = num("daily_loss", d.dailyMaxLossPct),
             loopSeconds = num("loop", d.loopSeconds.toDouble()).toInt().coerceAtLeast(2),
             timeframe = timeframe,
@@ -150,4 +151,18 @@ object CrashLog {
         val f = java.io.File(ctx.filesDir, FILE)
         if (f.exists()) f.readText().also { f.delete() } else null
     } catch (_: Throwable) { null }
+}
+
+/** Türkçe ve İngilizce sayı yazımlarını anlar: "10.000" = 10000, "10.000,50" = 10000.5, "1,5" = 1.5, "1.5" = 1.5 */
+fun parseAmount(raw: String): Double? {
+    val t = raw.trim().replace(" ", "").replace("\u00A0", "")
+    if (t.isEmpty()) return null
+    val s = when {
+        t.contains('.') && t.contains(',') ->
+            if (t.lastIndexOf(',') > t.lastIndexOf('.')) t.replace(".", "").replace(',', '.') else t.replace(",", "")
+        t.contains(',') -> if (Regex("^[1-9]\\d{0,2}(,\\d{3})+$").matches(t)) t.replace(",", "") else t.replace(',', '.')
+        Regex("^[1-9]\\d{0,2}(\\.\\d{3})+$").matches(t) -> t.replace(".", "")
+        else -> t
+    }
+    return s.toDoubleOrNull()
 }

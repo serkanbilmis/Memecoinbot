@@ -36,7 +36,8 @@ data class BtResult(
 
 data class FeeRow(val feePct: Double, val current: BtResult, val best: BtResult?)
 
-data class BtReport(val current: BtResult, val ranked: List<BtResult>, val fees: List<FeeRow>, val days: Double, val coins: Int)
+data class BtReport(val current: BtResult, val ranked: List<BtResult>, val fees: List<FeeRow>, val days: Double, val coins: Int,
+                    val orders: List<Pair<String, BtResult>> = emptyList(), val exitsCmp: List<Pair<String, BtResult>> = emptyList())
 
 /**
  * Geçmiş mumlarla strateji testi.
@@ -98,7 +99,15 @@ object Backtester {
             val ok = b != null && b.pass && b.score >= cfg.minScore &&
                 (!v.htf || b.htfOk) && (!v.btc || btcOk[b.ts] != false)
             if (!ok) { i++; continue }
-            val entry = c[i + 1].open * (if (cfg.limitOrders) 1.0 else 1 + slip)
+            val half = 0.0005   // alış-satış farkının yarısı (yaklaşık)
+            val entry: Double
+            if (cfg.limitOrders) {
+                // Limit emir en iyi alış fiyatına konur; ancak sonraki mumda fiyat bu seviyenin ALTINA inerse dolar.
+                // Yani dolduğunda fiyat zaten aleyhe gitmiştir (gerçek borsadaki gibi).
+                val limitPx = c[i].close * (1 - half)
+                if (c[i + 1].low >= limitPx) { i++; continue }   // dolmadı, iptal
+                entry = limitPx
+            } else entry = c[i + 1].open * (1 + half + slip)    // piyasa emri: satış fiyatından + kayma
             val st = stopsFor(cfg, b!!.atr)
             val slPx = entry * (1 - st[0] / 100); val tpPx = entry * (1 + st[1] / 100)
             var peak = entry
@@ -110,7 +119,7 @@ object Backtester {
                 peak = maxOf(peak, k.high)
                 if ((peak / entry - 1) * 100 >= st[3] && k.close <= peak * (1 - st[2] / 100)) { exitPx = k.close * (1 - slip); reason = "iz süren stop"; break }
                 val held = j - i
-                if (held >= minHoldBars && exits[j] != null) { exitPx = k.close * (1 - slip); reason = exits[j]!!; break }
+                if (cfg.earlyExits && held >= minHoldBars && exits[j] != null) { exitPx = k.close * (1 - slip); reason = exits[j]!!; break }
                 if (held >= maxHoldBars) { exitPx = k.close * (1 - slip); reason = "süre doldu"; break }
                 j++
             }
@@ -173,7 +182,18 @@ object Backtester {
                 best?.let { b -> runWith(base.copy(feePct = f, minScore = b.minScore, slAtr = b.slAtr, tpAtr = b.tpAtr, atrStops = true),
                     VARIANTS.first { it.name == b.variant }) })
         }
+        progress("emir türü ve çıkış kuralı karşılaştırılıyor...")
+        val bestCfg = best?.let { b -> base.copy(minScore = b.minScore, slAtr = b.slAtr, tpAtr = b.tpAtr, atrStops = true) } ?: base
+        val bestV = best?.let { b -> VARIANTS.first { it.name == b.variant } } ?: curV
+        val orders = listOf(
+            "limit emir" to runWith(bestCfg.copy(limitOrders = true), bestV),
+            "piyasa emri" to runWith(bestCfg.copy(limitOrders = false), bestV),
+        )
+        val exitsCmp = listOf(
+            "erken çıkış kapalı" to runWith(bestCfg.copy(earlyExits = false), bestV),
+            "erken çıkış açık" to runWith(bestCfg.copy(earlyExits = true), bestV),
+        )
         val days = data.values.maxOfOrNull { if (it.size > 1) (it.last().ts - it.first().ts) / 86_400_000.0 else 0.0 } ?: 0.0
-        return BtReport(current, ranked, feeRows, days, pre.size)
+        return BtReport(current, ranked, feeRows, days, pre.size, orders, exitsCmp)
     }
 }

@@ -360,7 +360,7 @@ class Bot(
             val t = tk[p.symbol] ?: continue
             var why = checkExit(p, t)
             val heldMin = (now() - p.entryTs) / 60000.0
-            if (why == null && heldMin >= cfg.minHoldMinutes && now() - (lastExitCheck[p.symbol] ?: 0L) > 30_000) {
+            if (why == null && cfg.earlyExits && heldMin >= cfg.minHoldMinutes && now() - (lastExitCheck[p.symbol] ?: 0L) > 30_000) {
                 lastExitCheck[p.symbol] = now()
                 val c = snapshots[p.symbol]?.takeIf { now() - it.ts < 90_000 }?.candles ?: gate.candles(p.symbol, cfg.timeframe, 60)
                 why = Analysis.exitSignal(c)

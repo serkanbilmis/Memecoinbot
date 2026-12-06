@@ -67,6 +67,7 @@ data class Config(
     var trailAtr: Double = 1.0,
     var trailActAtr: Double = 1.5,
     var minHoldMinutes: Double = 10.0,     // bu süreden önce "trend bozuldu" ile satma
+    var earlyExits: Boolean = false,       // "trend bozuldu" / "ters mum" çıkışları (varsayılan kapalı)
     var requirePullback: Boolean = true,   // pompanın tepesinden alma, geri çekilme bekle
     var marketFilter: Boolean = true,      // BTC düşerken / satıcılar baskınken alma
     var limitOrders: Boolean = true,       // alımda limit (post-only) emir
