@@ -76,6 +76,7 @@ class BotService : Service() {
                 }
                 val st = engine.status(true)
                 BotState.status = st
+                BotState.record(st)
                 if (System.currentTimeMillis() - lastNotif > 15_000) {
                     lastNotif = System.currentTimeMillis()
                     updateNotification("Açık ${st.open.size} | K/Z %+.2f USDT".format(st.realized + st.openPnl))

@@ -16,6 +16,8 @@ object BotState {
     @Volatile var status: Status? = null
     private val logs = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private val prices = HashMap<String, ArrayDeque<Double>>()
+    private val equity = ArrayDeque<Double>()
 
     fun log(msg: String) = synchronized(logs) {
         logs.addFirst("${fmt.format(Date())}  $msg")
@@ -23,6 +25,23 @@ object BotState {
     }
 
     fun logText(): String = synchronized(logs) { logs.joinToString("\n") }
+
+    /** Grafikler için her döngüde fiyat ve toplam varlık geçmişini tutar. */
+    fun record(st: Status) = synchronized(prices) {
+        val open = st.open.map { it.first.symbol }.toSet()
+        prices.keys.retainAll(open)
+        for ((p, px) in st.open) {
+            val q = prices.getOrPut(p.symbol) { ArrayDeque() }
+            if (q.isEmpty()) q.addLast(p.entryPrice)
+            q.addLast(px)
+            while (q.size > 240) q.removeFirst()
+        }
+        equity.addLast(st.cfg.budget + st.realized + st.openPnl)
+        while (equity.size > 360) equity.removeFirst()
+    }
+
+    fun priceSeries(sym: String): List<Double> = synchronized(prices) { prices[sym]?.toList() ?: emptyList() }
+    fun equitySeries(): List<Double> = synchronized(prices) { equity.toList() }
 }
 
 /** Ayarlar ve API anahtarları — Android Keystore ile şifreli saklanır. */
@@ -48,7 +67,7 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("close_on_stop", true)
         set(v) = p.edit().putBoolean("close_on_stop", v).apply()
 
-    fun num(key: String, def: Double): Double = p.getString(key, null)?.toDoubleOrNull() ?: def
+    fun num(key: String, def: Double): Double = p.getString(key, null)?.replace(',', '.')?.toDoubleOrNull() ?: def
     fun setNum(key: String, v: String) = p.edit().putString(key, v).apply()
 
     fun config(): Config {
@@ -56,9 +75,13 @@ class Prefs(ctx: Context) {
         return Config(
             live = live,
             budget = num("budget", d.budget),
+            maxPositions = num("max_pos", d.maxPositions.toDouble()).toInt().coerceIn(1, 10),
             takeProfitPct = num("tp", d.takeProfitPct),
             stopLossPct = num("sl", d.stopLossPct),
+            trailingStopPct = num("trail", d.trailingStopPct),
+            maxHoldMinutes = num("hold", d.maxHoldMinutes),
             minScore = num("min_score", d.minScore),
+            dailyMaxLossPct = num("daily_loss", d.dailyMaxLossPct),
             loopSeconds = num("loop", d.loopSeconds.toDouble()).toInt().coerceAtLeast(2),
         )
     }

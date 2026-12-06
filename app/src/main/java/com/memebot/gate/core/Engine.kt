@@ -6,6 +6,7 @@ data class Status(
     val running: Boolean, val live: Boolean, val open: List<Pair<Position, Double>>, // pozisyon, anlık fiyat
     val openPnl: Double, val realized: Double, val trades: Int, val winRate: Double,
     val top: List<Triple<String, Double, List<String>>>, val universe: Int,
+    val recent: List<ClosedTrade> = emptyList(), val cfg: Config = Config(),
 )
 
 /** Botun beyni: veri toplar, puanlar, alır, satar. Android'den bağımsız. */
@@ -191,7 +192,7 @@ class Engine(
             running, cfg.live, ps, ps.sumOf { (p, px) -> p.amount * px - p.cost },
             closed.sumOf { it.pnl }, closed.size,
             if (closed.isEmpty()) 0.0 else closed.count { it.pnl > 0 } * 100.0 / closed.size,
-            top.take(8), universe.size,
+            top.take(15), universe.size, closed.sortedByDescending { it.exitTs }.take(60), cfg,
         )
     }
 
