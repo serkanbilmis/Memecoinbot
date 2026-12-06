@@ -5,10 +5,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 // ---------------------------------------------------------------------------
 //  Üç işçili bot:
-//   1) TARAYICI  – borsaları tarar, mum + alış/satış akışı çıkarır (her ~2 sn)
-//   2) ANALİST   – tarayıcının verisini puanlar, şüphelileri eler   (her ~2 sn)
-//   3) İCRACI    – en iyi 5 coini alır, çıkış kurallarını uygular   (her ~1 sn)
-//  İşçiler ortak bir "pano" üzerinden haberleşir, her biri kendi iş parçacığında çalışır.
+//   1) TARAYICI  – borsaları tarar, mum + alış/satış akışı + piyasa durumu (her ~2 sn)
+//   2) ANALİST   – puanlar, şüphelileri eler, geri çekilme bekler          (her ~2 sn)
+//   3) İCRACI    – en iyi 5 coini limit emirle alır, ATR'li kurallarla satar (her ~1 sn)
 // ---------------------------------------------------------------------------
 
 enum class EvType { SCAN, PASS, FILTER, ENTER, EXIT, ERROR }
@@ -26,7 +25,12 @@ data class Snapshot(
 
 data class Candidate(
     val symbol: String, val score: Double, val reasons: List<String>, val plus: List<String>, val price: Double,
-    val passed: Boolean, val filter: String?, val ts: Long,
+    val passed: Boolean, val filter: String?, val ts: Long, val atr: Double = 0.0,
+)
+
+data class Pending(
+    val symbol: String, val price: Double, val cost: Double, val amount: Double, val created: Long,
+    val reason: String, val atr: Double, val orderId: String? = null,
 )
 
 data class Status(
@@ -37,6 +41,7 @@ data class Status(
     val workers: List<WorkerInfo> = emptyList(), val events: List<Event> = emptyList(),
     val candidates: List<Candidate> = emptyList(), val hot: List<Pair<String, String>> = emptyList(),
     val scanned: Int = 0, val passed: Int = 0, val wins: Int = 0, val losses: Int = 0,
+    val regimeOk: Boolean = true, val regime: String = "-", val pending: List<Pending> = emptyList(),
 )
 
 /** Bir işçinin canlı durumu (iş parçacıkları arasında güvenli). */
@@ -51,6 +56,28 @@ class WorkerState(val key: String, val name: String, val tag: String, val desc: 
     fun info() = WorkerInfo(key, name, tag, desc, rule, state, action, count, lastMs, ok)
 }
 
+/** Zarar kes / kâr al / iz süren stop / devreye girme yüzdeleri (ATR'den veya sabit ayarlardan). */
+fun stopsFor(cfg: Config, atr: Double): DoubleArray =
+    if (cfg.atrStops && atr > 0) doubleArrayOf(
+        (cfg.slAtr * atr).coerceIn(1.0, 10.0),
+        (cfg.tpAtr * atr).coerceIn(1.5, 30.0),
+        (cfg.trailAtr * atr).coerceIn(0.6, 8.0),
+        (cfg.trailActAtr * atr).coerceIn(0.8, 15.0),
+    ) else doubleArrayOf(cfg.stopLossPct, cfg.takeProfitPct, cfg.trailingStopPct, cfg.trailingActivatePct)
+
+fun candlesPerHour(tf: String) = when (tf) { "1m" -> 60; "15m" -> 4; else -> 12 }
+fun minutesPerCandle(tf: String) = when (tf) { "1m" -> 1.0; "15m" -> 15.0; else -> 5.0 }
+
+/** Analist ve geçmiş veri testinin ortak "sert eleme" kuralları (sadece mum verisiyle). */
+fun hardFilter(m: Map<String, Double>, cfg: Config): String? = when {
+    (m["mom5"] ?: 0.0) > 8 -> "son 5 mumda %${"%.1f".format(m["mom5"])} pump, kovalanmaz"
+    (m["rsi"] ?: 50.0) > 82 -> "RSI ${(m["rsi"] ?: 0.0).toInt()}, aşırı alım"
+    cfg.requirePullback && (m["aboveEma21"] ?: 1.0) < 0.5 -> "fiyat EMA21 altında, trend yok"
+    cfg.requirePullback && (m["pull"] ?: 1.0) < 0.4 -> "tepeye çok yakın, geri çekilme bekleniyor"
+    cfg.requirePullback && (m["pull"] ?: 0.0) > 3.0 -> "tepeden ${"%.1f".format(m["pull"])} ATR düşmüş, sert düşüş"
+    else -> null
+}
+
 class Bot(
     private val gate: GateClient,
     private val refs: List<RefExchange>,
@@ -62,31 +89,31 @@ class Bot(
     private val analyzeEveryMs: Long = 2000,
     private val execEveryMs: Long = 1000,
 ) {
-    // ---------------- ortak pano ----------------
     @Volatile var universe: List<String> = emptyList(); private set
     @Volatile private var tickers: Map<String, Ticker> = emptyMap()
     @Volatile private var tickersAt = 0L
-    @Volatile private var watch: List<String> = emptyList()
     @Volatile private var refTickers: Map<String, List<Ticker>> = emptyMap()
     @Volatile private var candidates: List<Candidate> = emptyList()
     @Volatile private var hot: List<Pair<String, String>> = emptyList()
+    @Volatile var regimeOk = true; private set
+    @Volatile var regime = "henüz ölçülmedi"; private set
     private val snapshots = ConcurrentHashMap<String, Snapshot>()
+    private val pending = ConcurrentHashMap<String, Pending>()
     private val events = ArrayDeque<Event>()
-    private val reported = ConcurrentHashMap<String, Long>() // olay tekrarı önleme
+    private val reported = ConcurrentHashMap<String, Long>()
     @Volatile var running = false; private set
     private val threads = mutableListOf<Thread>()
 
-    val scanner = WorkerState("scan", "TARAYICI", "TARA", "Borsaları tarar, mum ve alış/satış akışı çıkarır", "sadece veri toplar, işlem yapmaz")
-    val analyst = WorkerState("analyst", "ANALİST", "ANALİZ", "Tarayıcının verisinden alınabilir coinleri puanlar", "elemeyi geçmeyen hiçbir coin alınmaz")
-    val executor = WorkerState("exec", "İCRACI", "İCRA", "En iyi 5 coini alır, kâr al / zarar kes ile satar", "her işlemin bir gerekçesi var")
+    val scanner = WorkerState("scan", "TARAYICI", "TARA", "Borsaları tarar, mum, alış/satış akışı ve piyasa durumunu çıkarır", "sadece veri toplar, işlem yapmaz")
+    val analyst = WorkerState("analyst", "ANALİST", "ANALİZ", "Puanlar, şüphelileri eler, geri çekilme bekler", "elemeyi geçmeyen hiçbir coin alınmaz")
+    val executor = WorkerState("exec", "İCRACI", "İCRA", "En iyi 5 coini alır, oynaklığa göre zarar kes / kâr al uygular", "her işlemin bir gerekçesi var")
 
     private val fee get() = cfg.feePct / 100
 
-    // ---------------- yaşam döngüsü ----------------
     fun init() {
         gate.loadPairs()
         universe = gate.pairs.keys.filter { b -> b in cfg.memeSymbols || cfg.memeKeywords.any { b.contains(it) } }.sorted()
-        log("Gate.io'da ${universe.size} memecoin bulundu. Mod: ${if (cfg.live) "GERÇEK" else "SANAL"}, bütçe ${cfg.budget} USDT")
+        log("Gate.io'da ${universe.size} memecoin · ${cfg.timeframe} mum · ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT")
     }
 
     fun start() {
@@ -97,11 +124,11 @@ class Bot(
         threads += loop(executor, execEveryMs) { execStep() }
     }
 
-    /** İşçileri durdurur; isteğe bağlı olarak açık pozisyonları kapatır. */
     fun stop(closeAll: Boolean) {
         running = false
         threads.forEach { it.interrupt() }
         threads.forEach { try { it.join(15_000) } catch (_: InterruptedException) {} }
+        cancelAllPending()
         if (closeAll) closeAll()
         listOf(scanner, analyst, executor).forEach { it.state = "durdu" }
     }
@@ -128,7 +155,6 @@ class Bot(
         while (events.size > 200) events.removeLast()
     }
 
-    /** Aynı olayı 5 dakikada bir kereden fazla yazma. */
     private fun once(key: String, ms: Long = 300_000): Boolean {
         val t = now(); val last = reported[key] ?: 0L
         if (t - last < ms) return false
@@ -138,27 +164,22 @@ class Bot(
     // =====================================================================
     //  1) TARAYICI
     // =====================================================================
-    private var scanRound = 0L
     private var cursor = 0
     private var lastRefAt = 0L
     private var lastTickerSave = 0L
+    private var lastRegimeAt = 0L
 
     private fun scanStep() {
-        scanRound++
-        // Gate.io fiyatları (her tur)
-        val all = gate.tickers().filterKeys { it in universe }
+        val all = gate.tickers().filterKeys { it in universe || it == "BTC" }
         tickers = all; tickersAt = now()
         if (now() - lastTickerSave > 30_000) { lastTickerSave = now(); store.saveTickers("gateio", all.values) }
 
-        // İzleme listesi: likit ve spread'i dar olanlar
-        watch = all.values.filter {
-            it.quoteVolume >= cfg.minQuoteVolume && it.bid > 0 && it.ask > 0 &&
+        val watch = all.values.filter {
+            it.symbol != "BTC" && it.quoteVolume >= cfg.minQuoteVolume && it.bid > 0 && it.ask > 0 &&
                 (it.ask - it.bid) / it.ask * 100 <= cfg.maxSpreadPct
         }.sortedByDescending { it.quoteVolume }.take(cfg.deepScanCount).map { it.symbol }
-        // açık pozisyonlar her zaman izlenir
         val wl = (watch + store.openPositions(cfg.live).map { it.symbol }).distinct()
 
-        // Diğer borsalar (her 20 sn)
         if (now() - lastRefAt > 20_000) {
             lastRefAt = now()
             val m = HashMap<String, MutableList<Ticker>>()
@@ -173,20 +194,19 @@ class Bot(
             refTickers = m
         }
 
-        // Derin tarama: her turda sıradaki 5 coin (mum + akış)
+        if (now() - lastRegimeAt > 60_000) { lastRegimeAt = now(); measureRegime() }
+
         if (wl.isEmpty()) { scanner.did("izlenecek likit coin yok (${all.size} coin tarandı)", now()); return }
         val batch = (0 until minOf(5, wl.size)).map { wl[(cursor + it) % wl.size] }
         cursor = (cursor + batch.size) % maxOf(wl.size, 1)
         for (sym in batch) {
-            val candles = gate.candles(sym)
+            val candles = gate.candles(sym, cfg.timeframe)
             val flow = gate.flow(sym).also { store.saveFlow("gateio", sym, it) }
             var rflow: Flow? = null
             if (refTickers[sym]?.isNotEmpty() == true) for (ex in refs) {
                 try { ex.flow(sym)?.let { store.saveFlow(ex.name, sym, it); rflow = (rflow ?: Flow(0.0, 0.0)) + it } } catch (_: Exception) {}
             }
             snapshots[sym] = Snapshot(sym, candles, flow, rflow, now())
-
-            // Hacim patlaması / alıcı baskısı bildirimi
             val vol = candles.map { it.volume }
             if (vol.size > 25) {
                 val ratio = vol.takeLast(3).average() / maxOf(vol.subList(vol.size - 23, vol.size - 3).average(), 1e-12)
@@ -195,16 +215,41 @@ class Bot(
         }
         snapshots.keys.retainAll(wl.toSet())
 
-        // En çok alınan / hareketli coinler (canlı akış)
         hot = snapshots.values.mapNotNull { s ->
             val f = s.refFlow?.let { s.flow + it } ?: s.flow
             if (f.total <= 0) return@mapNotNull null
-            val buyShare = f.buy / f.total * 100
-            Triple(s.symbol, buyShare, f.total)
-        }.sortedByDescending { it.second * Math.log10(it.third + 10) }.take(4).map { (sym, share, _) ->
-            sym to "alış %${share.toInt()}"
+            Triple(s.symbol, f.buy / f.total * 100, f.total)
+        }.sortedByDescending { it.second * Math.log10(it.third + 10) }.take(4).map { (sym, share, _) -> sym to "alış %${share.toInt()}" }
+        scanner.did("${batch.joinToString(", ")} güncellendi · ${wl.size} coin · piyasa ${if (regimeOk) "uygun" else "uygun değil"}", now())
+    }
+
+    /** Piyasa filtresi: BTC'nin son 1 saati ve memecoinlerdeki toplam alış/satış dengesi. */
+    private fun measureRegime() {
+        val parts = mutableListOf<String>()
+        var ok = true
+        try {
+            val btc = gate.candles("BTC", cfg.timeframe, 60)
+            if (btc.size > 22) {
+                val n = minOf(candlesPerHour(cfg.timeframe), btc.size - 1)
+                val ch = (btc.last().close / btc[btc.size - 1 - n].close - 1) * 100
+                val e21 = Analysis.ema(btc.map { it.close }, 21).last()
+                val below = btc.last().close < e21
+                parts += "BTC 1s ${"%+.2f".format(ch)}%"
+                if (ch < -1.0 || (below && ch < -0.4)) { ok = false; parts += "BTC düşüşte" }
+            }
+        } catch (e: Exception) { parts += "BTC verisi yok" }
+        val flows = snapshots.values.map { s -> s.refFlow?.let { s.flow + it } ?: s.flow }
+        val b = flows.sumOf { it.buy }; val s = flows.sumOf { it.sell }
+        if (b + s > 0) {
+            val share = b / (b + s) * 100
+            parts += "meme alış %${share.toInt()}"
+            if (share < 42) { ok = false; parts += "satıcılar baskın" }
         }
-        scanner.did("${batch.joinToString(", ")} güncellendi · ${wl.size} coin izleniyor", now())
+        val was = regimeOk
+        regimeOk = !cfg.marketFilter || ok
+        regime = (if (!cfg.marketFilter) "filtre kapalı · " else "") + parts.joinToString(" · ")
+        if (was != regimeOk) event(if (regimeOk) EvType.PASS else EvType.FILTER, "PİYASA",
+            if (regimeOk) "piyasa uygun, alımlar açık · $regime" else "piyasa filtresi: yeni alım yok · $regime")
     }
 
     // =====================================================================
@@ -217,23 +262,20 @@ class Bot(
         val refsNow = refTickers
         val out = mutableListOf<Candidate>()
         for (s in snapshots.values) {
-            if (now() - s.ts > 90_000) continue
+            if (now() - s.ts > 120_000) continue
             val t = tk[s.symbol] ?: continue
             val flow = s.refFlow?.let { s.flow + it } ?: s.flow
             val sc = Analysis.score(s.candles, t, refsNow[s.symbol].orEmpty(), flow, cfg)
-            // Sert eleme kuralları (puan yüksek olsa bile alınmaz)
             val m = sc.m
-            val filter = when {
+            val filter = hardFilter(m, cfg) ?: when {
                 (m["spread"] ?: 0.0) > cfg.maxSpreadPct -> "spread geniş %${"%.2f".format(m["spread"])}"
-                (m["mom5"] ?: 0.0) > 8 -> "5dk'da %${"%.1f".format(m["mom5"])} pump, kovalanmaz"
-                (m["rsi"] ?: 50.0) > 82 -> "RSI ${m["rsi"]!!.toInt()}, aşırı alım"
                 (m["prem"] ?: 0.0) > 1.5 -> "Gate diğer borsalardan %${"%.1f".format(m["prem"])} pahalı"
                 (m["imb"] ?: 0.0) < -0.5 -> "satıcılar baskın"
                 t.quoteVolume < cfg.minQuoteVolume -> "hacim düşük"
                 else -> null
             }
             val passed = filter == null && sc.value >= cfg.minScore
-            out += Candidate(s.symbol, sc.value, sc.reasons, sc.plus, t.last, passed, filter, now())
+            out += Candidate(s.symbol, sc.value, sc.reasons, sc.plus, t.last, passed, filter, now(), m["atr"] ?: 0.0)
 
             if (passed && once("pass:${s.symbol}")) event(EvType.PASS, s.symbol, "puan ${sc.value.toInt()} · ${sc.plus.take(2).joinToString(" · ")}")
             if (filter != null && sc.value >= cfg.minScore - 5 && once("filter:${s.symbol}")) event(EvType.FILTER, s.symbol, filter)
@@ -256,29 +298,39 @@ class Bot(
     private fun execStep() {
         var tk = tickers
         val pos = store.openPositions(cfg.live)
-        if (pos.isNotEmpty() && now() - tickersAt > 3000) { tk = gate.tickers(); tickers = tk.filterKeys { it in universe }; tickersAt = now() }
+        if ((pos.isNotEmpty() || pending.isNotEmpty()) && now() - tickersAt > 3000) {
+            tk = gate.tickers(); tickers = tk.filterKeys { it in universe || it == "BTC" }; tickersAt = now()
+        }
+        var action = "${pos.size}/${cfg.maxPositions} pozisyon" + (if (pending.isNotEmpty()) " · ${pending.size} bekleyen emir" else "")
 
-        var action = "${pos.size}/${cfg.maxPositions} pozisyon"
-        // Çıkışlar
         for (p in pos) {
             val t = tk[p.symbol] ?: continue
             var why = checkExit(p, t)
-            if (why == null && now() - (lastExitCheck[p.symbol] ?: 0L) > 30_000) {
+            val heldMin = (now() - p.entryTs) / 60000.0
+            if (why == null && heldMin >= cfg.minHoldMinutes && now() - (lastExitCheck[p.symbol] ?: 0L) > 30_000) {
                 lastExitCheck[p.symbol] = now()
-                val c = snapshots[p.symbol]?.takeIf { now() - it.ts < 60_000 }?.candles ?: gate.candles(p.symbol, limit = 60)
+                val c = snapshots[p.symbol]?.takeIf { now() - it.ts < 90_000 }?.candles ?: gate.candles(p.symbol, cfg.timeframe, 60)
                 why = Analysis.exitSignal(c)
             }
             if (why != null) { sell(p, t, why); action = "${p.symbol} satıldı: $why" }
         }
-        // Girişler: analistin onayladığı en iyi 5
-        val held = store.openPositions(cfg.live)
+
+        for (pd in pending.values.toList()) {
+            try { checkPending(pd, tk[pd.symbol])?.let { action = it } } catch (e: Exception) { log("emir kontrol ${pd.symbol}: ${e.message?.take(80)}") }
+        }
+
+        if (!regimeOk) {
+            if (once("regime-block", 600_000)) log("Piyasa filtresi: yeni alım yok ($regime)")
+            executor.did("$action · piyasa uygun değil, alım yok", now()); return
+        }
         val picks = candidates.filter { it.passed && now() - it.ts < 30_000 }.take(cfg.maxPositions)
         for (c in picks) {
-            if (held.size + 0 >= cfg.maxPositions) break
-            if (store.openPositions(cfg.live).size >= cfg.maxPositions) break
-            if (held.any { it.symbol == c.symbol }) continue
+            val held = store.openPositions(cfg.live)
+            if (held.size + pending.size >= cfg.maxPositions) break
+            if (held.any { it.symbol == c.symbol } || pending.containsKey(c.symbol)) continue
             val t = tk[c.symbol] ?: continue
-            if (buy(c.symbol, t, "puan ${c.score.toInt()} · ${c.plus.take(2).joinToString(" · ")}")) action = "${c.symbol} alındı"
+            val reason = "puan ${c.score.toInt()} · ${c.plus.take(2).joinToString(" · ")}"
+            if (enter(c.symbol, t, reason, c.atr)) action = "${c.symbol} ${if (cfg.limitOrders) "limit emir verildi" else "alındı"}"
         }
         executor.did(action, now())
     }
@@ -290,7 +342,8 @@ class Bot(
     fun dailyLossHit() = store.closedTrades(cfg.live, dayStart()).sumOf { it.pnl } <= -cfg.budget * cfg.dailyMaxLossPct / 100
 
     private fun freeUsdt(): Double =
-        if (!cfg.live) cfg.budget + store.closedTrades(false, 0).sumOf { it.pnl } - store.openPositions(false).sumOf { it.cost }
+        if (!cfg.live) cfg.budget + store.closedTrades(false, 0).sumOf { it.pnl } -
+            store.openPositions(false).sumOf { it.cost } - pending.values.sumOf { it.cost }
         else gate.balance("USDT")
 
     fun checkExit(p: Position, t: Ticker): String? {
@@ -299,29 +352,88 @@ class Bot(
         if (price > p.peak) { p.peak = price; store.updatePeak(p.id, price) }
         val fromPeak = (price / p.peak - 1) * 100
         val heldMin = (now() - p.entryTs) / 60000.0
+        val sl = if (p.slPct > 0) p.slPct else cfg.stopLossPct
+        val tp = if (p.tpPct > 0) p.tpPct else cfg.takeProfitPct
+        val tr = if (p.trailPct > 0) p.trailPct else cfg.trailingStopPct
+        val ta = if (p.trailActPct > 0) p.trailActPct else cfg.trailingActivatePct
         return when {
-            change <= -cfg.stopLossPct -> "zarar kes ${"%.2f".format(change)}%"
-            change >= cfg.takeProfitPct -> "kâr al ${"%.2f".format(change)}%"
-            (p.peak / p.entryPrice - 1) * 100 >= cfg.trailingActivatePct && fromPeak <= -cfg.trailingStopPct ->
-                "iz süren stop (zirveden ${"%.2f".format(fromPeak)}%)"
+            change <= -sl -> "zarar kes ${"%.2f".format(change)}%"
+            change >= tp -> "kâr al ${"%.2f".format(change)}%"
+            (p.peak / p.entryPrice - 1) * 100 >= ta && fromPeak <= -tr -> "iz süren stop (zirveden ${"%.2f".format(fromPeak)}%)"
             heldMin >= cfg.maxHoldMinutes -> "süre doldu (${heldMin.toInt()} dk)"
             else -> null
         }
     }
 
-    fun buy(sym: String, t: Ticker, reason: String): Boolean {
-        val pos = store.openPositions(cfg.live)
-        if (pos.size >= cfg.maxPositions || pos.any { it.symbol == sym }) return false
+    /** Giriş: limit emir açıksa bekleyen emir oluşturur, değilse piyasa emriyle alır. */
+    fun enter(sym: String, t: Ticker, reason: String, atr: Double): Boolean {
         if (now() - store.lastExitTs(cfg.live, sym) < cfg.cooldownMinutes * 60000) return false
         if (dailyLossHit()) {
             if (once("dailyloss", 3_600_000)) { log("Günlük zarar limiti doldu, yeni alım yok"); event(EvType.ERROR, "-", "günlük zarar limiti doldu") }
             return false
         }
-        var cost = minOf(cfg.budget / cfg.maxPositions, freeUsdt() * 0.98)
+        val cost = minOf(cfg.budget / cfg.maxPositions, freeUsdt() * 0.98)
         val minCost = maxOf(gate.pairs[sym]?.minQuote ?: 1.0, 1.0)
         if (cost < minCost) return false
 
-        val price: Double; val amount: Double
+        if (!cfg.limitOrders) return buyMarket(sym, t, reason, atr, cost)
+
+        val price = if (t.bid > 0) t.bid else t.last
+        val amount = cost / price
+        val id = if (cfg.live) gate.limitOrder(sym, "buy", price, amount) else null
+        pending[sym] = Pending(sym, price, cost, amount, now(), reason, atr, id)
+        log("⏳ LİMİT ALIŞ $sym @ ${fmt(price)} · ${"%.2f".format(cost)} USDT · ${cfg.limitWaitSec} sn beklenecek")
+        return true
+    }
+
+    /** Bekleyen emrin dolup dolmadığını kontrol eder. */
+    private fun checkPending(pd: Pending, t: Ticker?): String? {
+        val timeout = now() - pd.created > cfg.limitWaitSec * 1000L
+        if (!cfg.live) {
+            // Sanal mod: fiyat emrin seviyesinin altına inerse (biri bize sattıysa) dolmuş sayılır
+            val touched = t != null && (t.last < pd.price || (t.ask > 0 && t.ask <= pd.price))
+            if (touched) {
+                pending.remove(pd.symbol)
+                openPosition(pd.symbol, pd.price, pd.cost * (1 - fee) / pd.price, pd.cost, pd.reason + " · limit doldu", pd.atr)
+                return "${pd.symbol} limit emir doldu"
+            }
+            if (timeout) { pending.remove(pd.symbol); log("⌛ ${pd.symbol} limit emir ${cfg.limitWaitSec} sn'de dolmadı, iptal"); return "${pd.symbol} emri iptal (dolmadı)" }
+            return null
+        }
+        val id = pd.orderId ?: run { pending.remove(pd.symbol); return null }
+        val o = gate.getOrder(pd.symbol, id)
+        if (o.status == "closed" || (o.status == "cancelled" && o.filledBase > 0)) {
+            pending.remove(pd.symbol)
+            if (o.filledBase > 0) openPosition(pd.symbol, o.avgPrice, o.filledBase, o.filledQuote, pd.reason + " · limit doldu", pd.atr)
+            return "${pd.symbol} limit emir doldu"
+        }
+        if (o.status == "cancelled") { pending.remove(pd.symbol); log("${pd.symbol} limit emir borsa tarafından iptal edildi (post-only)"); return null }
+        if (timeout) {
+            val c = gate.cancelOrder(pd.symbol, id)
+            pending.remove(pd.symbol)
+            val filled = c?.filledBase ?: o.filledBase
+            if (filled > 0) {
+                openPosition(pd.symbol, c?.avgPrice ?: o.avgPrice, filled, c?.filledQuote ?: o.filledQuote, pd.reason + " · kısmi doldu", pd.atr)
+                return "${pd.symbol} kısmi doldu"
+            }
+            log("⌛ ${pd.symbol} limit emir dolmadı, iptal edildi")
+            return "${pd.symbol} emri iptal"
+        }
+        return null
+    }
+
+    private fun cancelAllPending() {
+        for (pd in pending.values.toList()) {
+            if (cfg.live && pd.orderId != null) try {
+                val c = gate.cancelOrder(pd.symbol, pd.orderId)
+                if (c != null && c.filledBase > 0) openPosition(pd.symbol, c.avgPrice, c.filledBase, c.filledQuote, pd.reason + " · kısmi doldu", pd.atr)
+            } catch (_: Exception) {}
+        }
+        pending.clear()
+    }
+
+    private fun buyMarket(sym: String, t: Ticker, reason: String, atr: Double, budget: Double): Boolean {
+        val price: Double; val amount: Double; var cost = budget
         if (!cfg.live) {
             price = if (t.ask > 0) t.ask else t.last
             amount = cost * (1 - fee) / price
@@ -333,10 +445,15 @@ class Bot(
             amount = if (bal > 0) minOf(r.filledBase, bal) else r.filledBase
             cost = r.filledQuote
         }
-        store.insertPosition(cfg.live, Position(0, sym, now(), price, amount, cost, price))
-        log("🟢 ALIŞ $sym @ ${fmt(price)}  ${"%.2f".format(cost)} USDT · $reason")
-        event(EvType.ENTER, sym, "$reason · ${"%.2f".format(cost)} USDT")
+        openPosition(sym, price, amount, cost, reason, atr)
         return true
+    }
+
+    private fun openPosition(sym: String, price: Double, amount: Double, cost: Double, reason: String, atr: Double) {
+        val st = stopsFor(cfg, atr)
+        store.insertPosition(cfg.live, Position(0, sym, now(), price, amount, cost, price, st[0], st[1], st[2], st[3]))
+        log("🟢 ALIŞ $sym @ ${fmt(price)}  ${"%.2f".format(cost)} USDT · zarar kes -%${"%.1f".format(st[0])} / kâr al +%${"%.1f".format(st[1])} · $reason")
+        event(EvType.ENTER, sym, "$reason · ZK -%${"%.1f".format(st[0])} KA +%${"%.1f".format(st[1])}")
     }
 
     fun sell(p: Position, t: Ticker, reason: String) {
@@ -384,10 +501,11 @@ class Bot(
             closed.sumOf { it.pnl }, closed.size,
             if (closed.isEmpty()) 0.0 else wins * 100.0 / closed.size,
             cands.take(15).map { Triple(it.symbol, it.score, it.reasons) }, universe.size,
-            closed.sortedByDescending { it.exitTs }.take(60), cfg,
+            closed.sortedByDescending { it.exitTs }.take(200), cfg,
             listOf(scanner.info(), analyst.info(), executor.info()),
             synchronized(events) { events.toList().take(60) },
             cands.take(20), hot, snapshots.size, cands.count { it.passed }, wins, closed.size - wins,
+            regimeOk, regime, pending.values.toList(),
         )
     }
 

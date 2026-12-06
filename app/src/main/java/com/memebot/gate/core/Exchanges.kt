@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-data class PairInfo(val base: String, val minQuote: Double, val amountPrecision: Int)
+data class PairInfo(val base: String, val minQuote: Double, val amountPrecision: Int, val pricePrecision: Int = 8)
 
 data class OrderResult(val id: String, val filledBase: Double, val filledQuote: Double, val avgPrice: Double, val raw: String)
 
@@ -48,7 +48,8 @@ class GateClient(
             val o = p.obj()
             if (o["quote"] != "USDT" || o["trade_status"] != "tradable") continue
             val base = o["base"].str() ?: continue
-            pairs[base] = PairInfo(base, o["min_quote_amount"].dbl() ?: 1.0, o["amount_precision"].dbl()?.toInt() ?: 6)
+            pairs[base] = PairInfo(base, o["min_quote_amount"].dbl() ?: 1.0, o["amount_precision"].dbl()?.toInt() ?: 6,
+                o["precision"].dbl()?.toInt() ?: 8)
         }
     }
 
@@ -102,6 +103,36 @@ class GateClient(
 
     fun roundAmount(base: String, amount: Double): Double =
         BigDecimal(amount).setScale(pairs[base]?.amountPrecision ?: 6, RoundingMode.DOWN).toDouble()
+
+    // ---------------- limit emirler ----------------
+    data class OpenOrder(val id: String, val status: String, val filledBase: Double, val filledQuote: Double, val avgPrice: Double)
+
+    /** Post-only limit emir: hemen eşleşecekse borsa iptal eder, böylece her zaman "maker" olunur. */
+    fun limitOrder(base: String, side: String, price: Double, baseAmount: Double): String {
+        val info = pairs[base]
+        val px = BigDecimal(price).setScale(info?.pricePrecision ?: 8, if (side == "buy") RoundingMode.DOWN else RoundingMode.UP).toPlainString()
+        val amt = BigDecimal(baseAmount).setScale(info?.amountPrecision ?: 6, RoundingMode.DOWN).toPlainString()
+        val body = Json.write(mapOf(
+            "currency_pair" to "${base}_USDT", "type" to "limit", "account" to "spot",
+            "side" to side, "amount" to amt, "price" to px, "time_in_force" to "poc"))
+        return signed("POST", "/spot/orders", "", body).obj()["id"].str() ?: error("limit emir yanıtı hatalı")
+    }
+
+    fun getOrder(base: String, id: String): OpenOrder = parseOrder(base, signed("GET", "/spot/orders/$id", "currency_pair=${enc(base + "_USDT")}").obj())
+
+    fun cancelOrder(base: String, id: String): OpenOrder? = try {
+        parseOrder(base, signed("DELETE", "/spot/orders/$id", "currency_pair=${enc(base + "_USDT")}").obj())
+    } catch (e: Exception) { null }
+
+    private fun parseOrder(base: String, o: Map<String, Any?>): OpenOrder {
+        val total = o["filled_total"].dbl() ?: 0.0
+        val avg = o["avg_deal_price"].dbl() ?: 0.0
+        var filled = o["filled_amount"].dbl()
+            ?: ((o["amount"].dbl() ?: 0.0) - (o["left"].dbl() ?: (o["amount"].dbl() ?: 0.0)))
+        if (o["fee_currency"] == base) filled -= o["fee"].dbl() ?: 0.0
+        return OpenOrder(o["id"].str() ?: "", o["status"].str() ?: "", maxOf(0.0, filled), total,
+            if (avg > 0) avg else if (filled > 0) total / filled else 0.0)
+    }
 
     private fun order(base: String, side: String, amount: String): OrderResult {
         val body = Json.write(mapOf(

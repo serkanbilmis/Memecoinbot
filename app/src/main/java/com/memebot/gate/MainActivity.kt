@@ -27,7 +27,14 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.memebot.gate.core.Backtester
+import com.memebot.gate.core.BtResult
 import com.memebot.gate.core.Candidate
+import com.memebot.gate.core.Candle
+import com.memebot.gate.core.Config
+import com.memebot.gate.core.GateClient
+import com.memebot.gate.core.UrlHttp
+import com.memebot.gate.core.reasonStats
 import com.memebot.gate.core.ClosedTrade
 import com.memebot.gate.core.EvType
 import com.memebot.gate.core.Event
@@ -136,6 +143,18 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private val fields = mutableMapOf<String, EditText>()
     private lateinit var liveSwitch: Switch
+    private val flagSwitches = mutableMapOf<String, Switch>()
+    private val tfChips = mutableMapOf<String, TextView>()
+    private var tfSel = "5m"
+    private lateinit var reasonBox: LinearLayout
+    private var reasonSig = "-"
+    private lateinit var regimeText: TextView
+    private lateinit var btStatus: TextView
+    private lateinit var btResult: LinearLayout
+    private lateinit var btApply: TextView
+    private lateinit var btRun: TextView
+    private var btBest: BtResult? = null
+    @Volatile private var btRunning = false
     private lateinit var closeSwitch: Switch
 
     private var refreshErrorShown = false
@@ -332,6 +351,10 @@ class MainActivity : Activity() {
         pipe.addView(pipeAnalyst, LinearLayout.LayoutParams(0, W, 1f)); pipe.addView(mono(" → ", 12f, C.faint))
         pipe.addView(pipeExec, LinearLayout.LayoutParams(0, W, 1f))
         flow.addView(pipe)
+        regimeText = mono("piyasa: -", 10.5f, C.sub, true).apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(C.card2, dpf(10)); layoutParams = lp(top = 10)
+        }
+        flow.addView(regimeText)
         fun box(row: LinearLayout, title: String, col: Int, first: Boolean): TextView {
             val b = vbox().apply { background = rounded(alpha(col, 0x14), dpf(10), dp(1), alpha(col, 0x66)); setPadding(dp(10), dp(8), dp(10), dp(8)) }
             b.addView(mono(title, 9f, col, true))
@@ -491,7 +514,8 @@ class MainActivity : Activity() {
             hot.visibility = if (plPct >= 1.0) View.VISIBLE else View.GONE
             root.background = rounded(C.card, dpf(16), dp(1), if (plPct >= 1.0) alpha(C.amber, 0xAA) else C.line)
             chart.set(BotState.priceSeries(p.symbol).ifEmpty { listOf(p.entryPrice, px) },
-                p.entryPrice, p.entryPrice * (1 + tpPct / 100), p.entryPrice * (1 - slPct / 100))
+                p.entryPrice, p.entryPrice * (1 + (if (p.tpPct > 0) p.tpPct else tpPct) / 100),
+                p.entryPrice * (1 - (if (p.slPct > 0) p.slPct else slPct) / 100))
         }
     }
 
@@ -564,6 +588,9 @@ class MainActivity : Activity() {
         }
         histTotal = col("toplam k/z"); histWin = col("başarı"); histCount = col("işlem")
         body.addView(sum)
+        label(body, "ÇIKIŞ GEREKÇESİNE GÖRE", "hangi kural kazandırıyor?")
+        reasonBox = card(12)
+        body.addView(reasonBox)
         label(body, "SON İŞLEMLER")
         histList = card(6)
         body.addView(histList)
@@ -575,6 +602,7 @@ class MainActivity : Activity() {
         histTotal.text = signed(total); histTotal.setTextColor(C.pnl(total))
         histWin.text = if (trades.isEmpty()) "-" else "%%%.0f".format(trades.count { it.pnl > 0 } * 100.0 / trades.size)
         histCount.text = trades.size.toString()
+        renderReasons(trades)
         val sig = "${trades.size}:${trades.firstOrNull()?.exitTs}"
         if (sig == histSig) return
         histSig = sig
@@ -597,6 +625,45 @@ class MainActivity : Activity() {
             row.addView(right)
             histList.addView(row)
         }
+    }
+
+    private fun renderReasons(trades: List<ClosedTrade>) {
+        val sig = "${trades.size}:${trades.firstOrNull()?.exitTs}"
+        if (sig == reasonSig) return
+        reasonSig = sig
+        reasonBox.removeAllViews()
+        val stats = reasonStats(trades)
+        if (stats.isEmpty()) { reasonBox.addView(mono("işlem oldukça burada her çıkış kuralının sonucu görünecek", 11f, C.faint)); return }
+        val mx = stats.maxOf { Math.abs(it.pnl) }.coerceAtLeast(0.01)
+        val head = hbox().apply { setPadding(0, 0, 0, dp(6)) }
+        listOf("GEREKÇE" to 0, "ADET" to 44, "BAŞARI" to 56, "K/Z" to 74).forEach { (t, w) ->
+            head.addView(mono(t, 9.5f, C.faint, true).apply { if (w > 0) gravity = Gravity.END },
+                if (w == 0) LinearLayout.LayoutParams(0, W, 1f) else LinearLayout.LayoutParams(dp(w), W))
+        }
+        reasonBox.addView(head)
+        for (r in stats) {
+            val row = vbox().apply { setPadding(0, dp(6), 0, dp(6)) }
+            val t = hbox()
+            t.addView(mono(r.reason, 12f, C.text, true), LinearLayout.LayoutParams(0, W, 1f))
+            t.addView(mono("${r.count}", 12f, C.sub).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(dp(44), W))
+            t.addView(mono("%${r.wins * 100 / r.count}", 12f, C.sub).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(dp(56), W))
+            t.addView(mono(signed(r.pnl), 12f, C.pnl(r.pnl), true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(dp(74), W))
+            row.addView(t)
+            val bar = hbox().apply { layoutParams = lp(h = dp(4), top = 5) }
+            val f = (Math.abs(r.pnl) / mx).toFloat().coerceIn(0.02f, 1f)
+            bar.addView(View(this).apply { background = rounded(C.pnl(r.pnl), dpf(2)) }, LinearLayout.LayoutParams(0, M, f))
+            bar.addView(View(this), LinearLayout.LayoutParams(0, M, 1f - f + 0.001f))
+            row.addView(bar)
+            reasonBox.addView(row)
+        }
+        val worst = stats.first()
+        if (worst.pnl < 0) reasonBox.addView(mono("En çok zarar yazdıran: ${worst.reason} (${signed(worst.pnl)}). " +
+            when (worst.reason) {
+                "zarar kes" -> "Zarar kes çok dar olabilir; ATR çarpanını büyütmeyi veya min. puanı yükseltmeyi deneyin."
+                "trend bozuldu", "ters mum" -> "Erken çıkış; min. tutma süresini uzatmayı deneyin."
+                "süre doldu" -> "Hedefe ulaşamıyor; kâr al çarpanını küçültmeyi deneyin."
+                else -> "Geçmiş veriyle testten farklı ayarları deneyin."
+            }, 10.5f, C.amber).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
     }
 
     // ======================= TARAYICI =======================
@@ -696,6 +763,62 @@ class MainActivity : Activity() {
         }
         body.addView(risk)
 
+        label(body, "STRATEJİ")
+        val strat = card(16)
+        strat.addView(mono("mum zaman dilimi", 10.5f, C.sub, true).apply { setPadding(dp(2), 0, 0, dp(6)) })
+        val tfRow = hbox()
+        tfSel = prefs.timeframe
+        listOf("1m" to "1 dk", "5m" to "5 dk", "15m" to "15 dk").forEachIndexed { i, (k, lbl) ->
+            val chip = mono(lbl, 13f, C.text, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                setOnClickListener { tfSel = k; paintTf() }
+            }
+            tfChips[k] = chip
+            tfRow.addView(chip, LinearLayout.LayoutParams(0, W, 1f).apply { if (i < 2) setMargins(0, 0, dp(8), 0) })
+        }
+        strat.addView(tfRow)
+        paintTf()
+        strat.addView(mono("Kısa zaman dilimleri daha çok işlem ama daha çok gürültü demek. 5 dk önerilir.", 10.5f, C.faint).apply { setPadding(0, dp(8), 0, dp(4)) })
+        fun fsw(key: String, title: String, sub: String, on: Boolean) {
+            strat.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 10, bottom = 8))
+            val row = hbox()
+            val t = vbox(); t.addView(text(title, 14.5f, C.text, true)); t.addView(mono(sub, 10.5f, C.sub).apply { setPadding(0, dp(4), dp(8), 0) })
+            row.addView(t, LinearLayout.LayoutParams(0, W, 1f))
+            val sw = Switch(this).apply { isChecked = on }
+            flagSwitches[key] = sw; row.addView(sw); strat.addView(row)
+        }
+        fsw("atr_stops", "Oynaklığa göre zarar kes / kâr al", "coinin ATR'sine göre ayarlanır (sabit % yerine)", d.atrStops)
+        fsw("pullback", "Geri çekilme bekle", "pompanın tepesinden alma; EMA21 üstünde geri çekilmede al", d.requirePullback)
+        fsw("market_filter", "Piyasa filtresi", "BTC düşerken veya satıcılar baskınken alım yapma", d.marketFilter)
+        fsw("limit_orders", "Limit emirle al", "en iyi alış fiyatından bekleyen emir; ${d.limitWaitSec} sn'de dolmazsa iptal", d.limitOrders)
+        val sr = hbox().apply { gravity = Gravity.TOP; layoutParams = lp(top = 14) }
+        sr.addView(field("sl_atr", "zarar kes × ATR", d.slAtr.toString(), numT), LinearLayout.LayoutParams(0, W, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        sr.addView(field("tp_atr", "kâr al × ATR", d.tpAtr.toString(), numT), LinearLayout.LayoutParams(0, W, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        sr.addView(field("min_hold", "min. tutma (dk)", d.minHoldMinutes.toLong().toString(), numT), LinearLayout.LayoutParams(0, W, 1f))
+        strat.addView(sr)
+        strat.addView(mono("Oynaklık açıkken yukarıdaki sabit 'kâr al %' ve 'zarar kes %' kullanılmaz.", 10.5f, C.faint).apply { setPadding(0, dp(8), 0, 0) })
+        body.addView(strat)
+
+        label(body, "GEÇMİŞ VERİYLE TEST")
+        val bt = card(16)
+        bt.addView(mono("Gate.io'dan en likit 20 memecoinin son ~1000 mumunu indirir; mevcut ayarınızı ve 27 farklı " +
+            "(min. puan × zarar kes × kâr al) kombinasyonunu dener. Geçmişte alış/satış akışı verisi olmadığından puan sadece mumlardan hesaplanır.",
+            10.5f, C.sub).apply { setLineSpacing(0f, 1.2f) })
+        btRun = text("Testi başlat", 15f, Color.BLACK, true).apply {
+            gravity = Gravity.CENTER; background = rounded(C.amber, dpf(12)); isClickable = true
+            setOnClickListener { runBacktest() }
+        }
+        bt.addView(btRun, lp(h = dp(46), top = 12))
+        btStatus = mono("", 11f, C.amber, true).apply { setPadding(0, dp(10), 0, 0) }
+        bt.addView(btStatus)
+        btResult = vbox(); bt.addView(btResult)
+        btApply = text("En iyi ayarı uygula", 15f, C.cyan, true).apply {
+            gravity = Gravity.CENTER; background = rounded(C.card, dpf(12), dp(1), alpha(C.cyan, 0x99)); isClickable = true
+            visibility = View.GONE; setOnClickListener { applyBest() }
+        }
+        bt.addView(btApply, lp(h = dp(46), top = 12))
+        body.addView(bt)
+
         label(body, "ÇALIŞMA")
         val run = card(16)
         fun sw(title: String, sub: String, on: Boolean): Switch {
@@ -724,11 +847,88 @@ class MainActivity : Activity() {
         return scrollPage(body)
     }
 
+    private fun paintTf() = tfChips.forEach { (k, v) ->
+        val on = k == tfSel
+        v.setTextColor(if (on) Color.BLACK else C.sub)
+        v.background = rounded(if (on) C.cyan else C.card2, dpf(10), dp(1), if (on) C.cyan else C.line)
+    }
+
+    private fun runBacktest() {
+        if (btRunning) return
+        saveSettings()
+        btRunning = true
+        btRun.text = "Test çalışıyor..."
+        btResult.removeAllViews(); btApply.visibility = View.GONE
+        val cfg = prefs.config()
+        Thread {
+            try {
+                val post = { m: String -> ui.post { btStatus.text = m } }
+                post("Gate.io'ya bağlanılıyor...")
+                val g = GateClient(UrlHttp())
+                g.loadPairs()
+                val memes = g.pairs.keys.filter { b -> b in cfg.memeSymbols || cfg.memeKeywords.any { b.contains(it) } }.toSet()
+                val top = g.tickers().values.filter { it.symbol in memes }.sortedByDescending { it.quoteVolume }.take(20).map { it.symbol }
+                val data = LinkedHashMap<String, List<Candle>>()
+                top.forEachIndexed { i, sym ->
+                    post("mumlar indiriliyor ${i + 1}/${top.size} · $sym")
+                    try { data[sym] = g.candles(sym, cfg.timeframe, 1000) } catch (_: Exception) {}
+                }
+                val res = Backtester.sweep(data, cfg) { post(it) }
+                ui.post { showBacktest(res, data.size, cfg) }
+            } catch (e: Exception) {
+                ui.post { btStatus.text = "Test başarısız: ${e.javaClass.simpleName} ${e.message?.take(80) ?: ""}" }
+            } finally {
+                btRunning = false
+                ui.post { btRun.text = "Testi tekrar çalıştır" }
+            }
+        }.start()
+    }
+
+    private fun showBacktest(res: List<BtResult>, coins: Int, cfg: Config) {
+        val days = 1000 * com.memebot.gate.core.minutesPerCandle(cfg.timeframe) / 1440
+        btStatus.text = "$coins coin · ${cfg.timeframe} mum · yaklaşık ${"%.1f".format(days)} günlük veri"
+        btResult.removeAllViews()
+        fun row(title: String, r: BtResult, col: Int) {
+            val c = vbox().apply {
+                background = rounded(alpha(col, 0x12), dpf(10), dp(1), alpha(col, 0x66)); setPadding(dp(10), dp(8), dp(10), dp(8)); layoutParams = lp(top = 8)
+            }
+            val h = hbox()
+            h.addView(mono(title, 11f, col, true), LinearLayout.LayoutParams(0, W, 1f))
+            h.addView(mono("%+.2f%%".format(r.totalPct), 14f, C.pnl(r.totalPct), true))
+            c.addView(h)
+            c.addView(mono("puan ${r.minScore.toInt()}+ · ZK ${r.slAtr}×ATR · KA ${r.tpAtr}×ATR", 10.5f, C.text).apply { setPadding(0, dp(4), 0, 0) })
+            c.addView(mono("${r.trades} işlem · başarı %${r.winRate.toInt()} · kâr faktörü ${"%.2f".format(r.profitFactor)} · " +
+                "ort. kazanç %${"%.2f".format(r.avgWin)} / kayıp %${"%.2f".format(r.avgLoss)}", 10f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
+            btResult.addView(c)
+        }
+        row("MEVCUT AYARINIZ", res[0], C.sub)
+        res.drop(1).take(5).forEachIndexed { i, r -> row(if (i == 0) "EN İYİ" else "${i + 1}.", r, if (i == 0) C.green else C.purple) }
+        val worst = res[0].byReason.firstOrNull()
+        btResult.addView(mono(
+            (if (worst != null) "Mevcut ayarda en çok zarar: ${worst.reason} (${worst.count} işlem). " else "") +
+            "Dikkat: geçmişte iyi çalışan ayar gelecekte de çalışacak demek değildir; kısa veriye aşırı uyum riski var. Önce sanal modda deneyin.",
+            10.5f, C.amber).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
+        btBest = res.drop(1).firstOrNull()?.takeIf { it.trades > 0 }
+        btApply.visibility = if (btBest != null) View.VISIBLE else View.GONE
+    }
+
+    private fun applyBest() {
+        val b = btBest ?: return
+        fields["min_score"]?.setText(b.minScore.toLong().toString())
+        fields["sl_atr"]?.setText(b.slAtr.toString())
+        fields["tp_atr"]?.setText(b.tpAtr.toString())
+        flagSwitches["atr_stops"]?.isChecked = true
+        saveSettings()
+        Toast.makeText(this, "Uygulandı: puan ${b.minScore.toInt()}+, ZK ${b.slAtr}×ATR, KA ${b.tpAtr}×ATR. Botu yeniden başlatın.", Toast.LENGTH_LONG).show()
+    }
+
     private fun saveSettings() {
         prefs.apiKey = fields["key"]!!.text.toString()
         prefs.apiSecret = fields["secret"]!!.text.toString()
-        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss"))
+        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss", "sl_atr", "tp_atr", "min_hold"))
             prefs.setNum(k, fields[k]!!.text.toString())
+        flagSwitches.forEach { (k, sw) -> prefs.setFlag(k, sw.isChecked) }
+        prefs.timeframe = tfSel
         prefs.live = liveSwitch.isChecked
         prefs.closeOnStop = closeSwitch.isChecked
         storeReadAt = 0
@@ -863,7 +1063,12 @@ class MainActivity : Activity() {
         val filtered = st?.candidates?.count { it.filter != null } ?: 0
         pipeScan.text = "TARAYICI\n${st?.scanned ?: 0} izlenen"
         pipeAnalyst.text = "ANALİST\n${st?.passed ?: 0} geçti"
-        pipeExec.text = "İCRACI\n${open.size}/${cfg.maxPositions} açık"
+        val pend = st?.pending?.size ?: 0
+        pipeExec.text = "İCRACI\n${open.size}/${cfg.maxPositions} açık" + (if (pend > 0 && running) " · $pend emir" else "")
+        if (running && st != null) {
+            regimeText.text = (if (st.regimeOk) "✓ piyasa uygun · " else "✗ alım durduruldu · ") + st.regime
+            regimeText.setTextColor(if (st.regimeOk) C.green else C.red)
+        } else { regimeText.text = "piyasa: bot çalışınca ölçülür · ${cfg.timeframe} mum"; regimeText.setTextColor(C.sub) }
         boxFiltered.text = "$filtered coin"
         boxSize.text = "%${(100.0 / cfg.maxPositions).toInt()} bütçe"
         boxLog.text = "satır #${st?.events?.size ?: 0}"

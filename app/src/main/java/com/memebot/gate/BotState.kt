@@ -71,6 +71,12 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("close_on_stop", true)
         set(v) = p.edit().putBoolean("close_on_stop", v).apply()
 
+    fun flag(key: String, def: Boolean) = p.getBoolean(key, def)
+    fun setFlag(key: String, v: Boolean) = p.edit().putBoolean(key, v).apply()
+    var timeframe: String
+        get() = p.getString("timeframe", "5m") ?: "5m"
+        set(v) = p.edit().putString("timeframe", v).apply()
+
     fun num(key: String, def: Double): Double = p.getString(key, null)?.replace(',', '.')?.toDoubleOrNull() ?: def
     fun setNum(key: String, v: String) = p.edit().putString(key, v).apply()
 
@@ -87,6 +93,14 @@ class Prefs(ctx: Context) {
             minScore = num("min_score", d.minScore),
             dailyMaxLossPct = num("daily_loss", d.dailyMaxLossPct),
             loopSeconds = num("loop", d.loopSeconds.toDouble()).toInt().coerceAtLeast(2),
+            timeframe = timeframe,
+            atrStops = flag("atr_stops", d.atrStops),
+            slAtr = num("sl_atr", d.slAtr),
+            tpAtr = num("tp_atr", d.tpAtr),
+            minHoldMinutes = num("min_hold", d.minHoldMinutes),
+            requirePullback = flag("pullback", d.requirePullback),
+            marketFilter = flag("market_filter", d.marketFilter),
+            limitOrders = flag("limit_orders", d.limitOrders),
         )
     }
 }

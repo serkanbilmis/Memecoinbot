@@ -24,6 +24,10 @@ data class Position(
     val amount: Double,
     val cost: Double,
     var peak: Double,
+    val slPct: Double = 0.0,        // bu pozisyona özel zarar kes % (ATR'den)
+    val tpPct: Double = 0.0,        // kâr al %
+    val trailPct: Double = 0.0,     // iz süren stop mesafesi %
+    val trailActPct: Double = 0.0,  // iz süren stopun devreye girdiği kâr %
 )
 
 data class ClosedTrade(
@@ -39,16 +43,28 @@ data class Config(
     var rescanSeconds: Int = 60,
     var minQuoteVolume: Double = 300_000.0,
     var maxSpreadPct: Double = 0.6,
-    var minScore: Double = 60.0,
+    var minScore: Double = 70.0,
     var feePct: Double = 0.2,
     var takeProfitPct: Double = 3.0,
     var stopLossPct: Double = 1.8,
     var trailingActivatePct: Double = 1.5,
     var trailingStopPct: Double = 1.2,
-    var maxHoldMinutes: Double = 45.0,
+    var maxHoldMinutes: Double = 240.0,
     var cooldownMinutes: Double = 15.0,
     var dailyMaxLossPct: Double = 10.0,
     var deepScanCount: Int = 25,
+    // --- strateji ---
+    var timeframe: String = "5m",          // 1m / 5m / 15m
+    var atrStops: Boolean = true,          // zarar kes / kâr al coinin oynaklığına göre
+    var slAtr: Double = 1.5,
+    var tpAtr: Double = 3.0,
+    var trailAtr: Double = 1.0,
+    var trailActAtr: Double = 1.5,
+    var minHoldMinutes: Double = 10.0,     // bu süreden önce "trend bozuldu" ile satma
+    var requirePullback: Boolean = true,   // pompanın tepesinden alma, geri çekilme bekle
+    var marketFilter: Boolean = true,      // BTC düşerken / satıcılar baskınken alma
+    var limitOrders: Boolean = true,       // alımda limit (post-only) emir
+    var limitWaitSec: Int = 20,
     var memeSymbols: Set<String> = DEFAULT_MEMES,
     var memeKeywords: List<String> = listOf("DOGE", "PEPE", "INU", "SHIB", "CAT", "FLOKI", "ELON", "FROG", "BABY"),
 ) {

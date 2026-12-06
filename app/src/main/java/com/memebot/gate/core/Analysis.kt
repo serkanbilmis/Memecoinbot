@@ -43,6 +43,17 @@ object Analysis {
         return out
     }
 
+    /** Ortalama gerçek aralık (ATR), fiyatın yüzdesi olarak. */
+    fun atrPct(c: List<Candle>, n: Int = 14): Double {
+        if (c.size < n + 1) return 0.0
+        var sum = 0.0
+        for (i in c.size - n until c.size) {
+            val pc = c[i - 1].close
+            sum += maxOf(c[i].high - c[i].low, abs(c[i].high - pc), abs(c[i].low - pc))
+        }
+        return sum / n / c.last().close * 100
+    }
+
     fun score(c: List<Candle>, t: Ticker?, refs: List<Ticker>, flow: Flow?, cfg: Config): Score {
         if (c.size < 30) return Score(0.0, listOf("yetersiz mum"))
         val close = c.map { it.close }; val vol = c.map { it.volume }
@@ -58,6 +69,11 @@ object Analysis {
 
         var s = 50.0; val why = mutableListOf<String>()
         val m = hashMapOf("rsi" to r, "vol" to volRatio, "mom5" to mom5, "mom15" to mom15)
+        val atr = atrPct(c)
+        val recentHigh = c.takeLast(12).maxOf { it.high }
+        m["atr"] = atr
+        m["pull"] = if (atr > 0) (recentHigh - close[n]) / close[n] * 100 / atr else 0.0  // tepeden kaç ATR geride
+        m["aboveEma21"] = if (close[n] > e21[n]) 1.0 else 0.0
         val plus = mutableListOf<String>()
         fun add(p: Double, msg: String) { s += p; why += msg; if (p > 0) plus += msg }
 
@@ -80,9 +96,9 @@ object Analysis {
             volRatio < 0.5 -> add(-5.0, "hacim kuruyor")
         }
 
-        if (mom5 > 0.3 && mom5 < 3) add(6.0, "5dk +${"%.1f".format(mom5)}%")
-        else if (mom5 > 6) add(-10.0, "5dk aşırı pump +${"%.1f".format(mom5)}%")
-        if (mom15 < -4) add(-8.0, "15dk düşüş ${"%.1f".format(mom15)}%")
+        if (mom5 > 0.3 && mom5 < 3) add(6.0, "5 mum +${"%.1f".format(mom5)}%")
+        else if (mom5 > 6) add(-10.0, "5 mumda aşırı pump +${"%.1f".format(mom5)}%")
+        if (mom15 < -4) add(-8.0, "15 mumda düşüş ${"%.1f".format(mom15)}%")
 
         patterns(c).forEach { add(it.second.toDouble(), it.first) }
 
