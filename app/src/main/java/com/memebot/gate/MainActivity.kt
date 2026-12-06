@@ -28,6 +28,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.memebot.gate.core.Backtester
+import com.memebot.gate.core.BtReport
 import com.memebot.gate.core.BtResult
 import com.memebot.gate.core.Candidate
 import com.memebot.gate.core.Candle
@@ -768,17 +769,17 @@ class MainActivity : Activity() {
         strat.addView(mono("mum zaman dilimi", 10.5f, C.sub, true).apply { setPadding(dp(2), 0, 0, dp(6)) })
         val tfRow = hbox()
         tfSel = prefs.timeframe
-        listOf("1m" to "1 dk", "5m" to "5 dk", "15m" to "15 dk").forEachIndexed { i, (k, lbl) ->
+        listOf("1m" to "1 dk", "5m" to "5 dk", "15m" to "15 dk", "1h" to "1 sa").forEachIndexed { i, (k, lbl) ->
             val chip = mono(lbl, 13f, C.text, true).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); isClickable = true
                 setOnClickListener { tfSel = k; paintTf() }
             }
             tfChips[k] = chip
-            tfRow.addView(chip, LinearLayout.LayoutParams(0, W, 1f).apply { if (i < 2) setMargins(0, 0, dp(8), 0) })
+            tfRow.addView(chip, LinearLayout.LayoutParams(0, W, 1f).apply { if (i < 3) setMargins(0, 0, dp(8), 0) })
         }
         strat.addView(tfRow)
         paintTf()
-        strat.addView(mono("Kısa zaman dilimleri daha çok işlem ama daha çok gürültü demek. 5 dk önerilir.", 10.5f, C.faint).apply { setPadding(0, dp(8), 0, dp(4)) })
+        strat.addView(mono("Kısa zaman dilimi = daha çok işlem, daha çok komisyon ve gürültü. Uzun zaman dilimi = daha az ama daha büyük hedefli işlem.", 10.5f, C.faint).apply { setPadding(0, dp(8), 0, dp(4)) })
         fun fsw(key: String, title: String, sub: String, on: Boolean) {
             strat.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 10, bottom = 8))
             val row = hbox()
@@ -788,6 +789,7 @@ class MainActivity : Activity() {
             flagSwitches[key] = sw; row.addView(sw); strat.addView(row)
         }
         fsw("atr_stops", "Oynaklığa göre zarar kes / kâr al", "coinin ATR'sine göre ayarlanır (sabit % yerine)", d.atrStops)
+        fsw("htf", "1 saatlik trend filtresi", "sadece 1 saatlik grafikte trend yukarıyken al", d.htfTrend)
         fsw("pullback", "Geri çekilme bekle", "pompanın tepesinden alma; EMA21 üstünde geri çekilmede al", d.requirePullback)
         fsw("market_filter", "Piyasa filtresi", "BTC düşerken veya satıcılar baskınken alım yapma", d.marketFilter)
         fsw("limit_orders", "Limit emirle al", "en iyi alış fiyatından bekleyen emir; ${d.limitWaitSec} sn'de dolmazsa iptal", d.limitOrders)
@@ -796,13 +798,14 @@ class MainActivity : Activity() {
         sr.addView(field("tp_atr", "kâr al × ATR", d.tpAtr.toString(), numT), LinearLayout.LayoutParams(0, W, 1f).apply { setMargins(0, 0, dp(8), 0) })
         sr.addView(field("min_hold", "min. tutma (dk)", d.minHoldMinutes.toLong().toString(), numT), LinearLayout.LayoutParams(0, W, 1f))
         strat.addView(sr)
+        strat.addView(field("fee", "komisyon % (tek yön · Gate.io hesabınızdaki oran)", d.feePct.toString(), numT).apply { layoutParams = lp(top = 12) })
         strat.addView(mono("Oynaklık açıkken yukarıdaki sabit 'kâr al %' ve 'zarar kes %' kullanılmaz.", 10.5f, C.faint).apply { setPadding(0, dp(8), 0, 0) })
         body.addView(strat)
 
         label(body, "GEÇMİŞ VERİYLE TEST")
         val bt = card(16)
-        bt.addView(mono("Gate.io'dan en likit 20 memecoinin son ~1000 mumunu indirir; mevcut ayarınızı ve 27 farklı " +
-            "(min. puan × zarar kes × kâr al) kombinasyonunu dener. Geçmişte alış/satış akışı verisi olmadığından puan sadece mumlardan hesaplanır.",
+        bt.addView(mono("Gate.io'dan en likit 20 memecoinin ve BTC'nin son 30 gününü indirir (1 dk'da 5 gün); mevcut ayarınızı ve 36 kombinasyonu " +
+            "(giriş kuralı × min. puan × zarar kes/kâr al) dener, komisyonun etkisini gösterir. Geçmişte alış/satış akışı verisi olmadığından puan sadece mumlardan hesaplanır.",
             10.5f, C.sub).apply { setLineSpacing(0f, 1.2f) })
         btRun = text("Testi başlat", 15f, Color.BLACK, true).apply {
             gravity = Gravity.CENTER; background = rounded(C.amber, dpf(12)); isClickable = true
@@ -860,6 +863,7 @@ class MainActivity : Activity() {
         btRun.text = "Test çalışıyor..."
         btResult.removeAllViews(); btApply.visibility = View.GONE
         val cfg = prefs.config()
+        val days = if (cfg.timeframe == "1m") 5.0 else 30.0
         Thread {
             try {
                 val post = { m: String -> ui.post { btStatus.text = m } }
@@ -870,11 +874,13 @@ class MainActivity : Activity() {
                 val top = g.tickers().values.filter { it.symbol in memes }.sortedByDescending { it.quoteVolume }.take(20).map { it.symbol }
                 val data = LinkedHashMap<String, List<Candle>>()
                 top.forEachIndexed { i, sym ->
-                    post("mumlar indiriliyor ${i + 1}/${top.size} · $sym")
-                    try { data[sym] = g.candles(sym, cfg.timeframe, 1000) } catch (_: Exception) {}
+                    post("${days.toInt()} günlük mumlar indiriliyor ${i + 1}/${top.size} · $sym")
+                    try { data[sym] = g.candlesHistory(sym, cfg.timeframe, days) } catch (_: Exception) {}
                 }
-                val res = Backtester.sweep(data, cfg) { post(it) }
-                ui.post { showBacktest(res, data.size, cfg) }
+                post("BTC verisi indiriliyor...")
+                val btc = try { g.candlesHistory("BTC", cfg.timeframe, days) } catch (_: Exception) { emptyList() }
+                val rep = Backtester.sweep(data, btc, cfg) { post(it) }
+                ui.post { showBacktest(rep, cfg) }
             } catch (e: Exception) {
                 ui.post { btStatus.text = "Test başarısız: ${e.javaClass.simpleName} ${e.message?.take(80) ?: ""}" }
             } finally {
@@ -884,9 +890,8 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun showBacktest(res: List<BtResult>, coins: Int, cfg: Config) {
-        val days = 1000 * com.memebot.gate.core.minutesPerCandle(cfg.timeframe) / 1440
-        btStatus.text = "$coins coin · ${cfg.timeframe} mum · yaklaşık ${"%.1f".format(days)} günlük veri"
+    private fun showBacktest(rep: BtReport, cfg: Config) {
+        btStatus.text = "${rep.coins} coin · ${cfg.timeframe} mum · ${"%.1f".format(rep.days)} günlük veri · komisyon %${cfg.feePct}"
         btResult.removeAllViews()
         fun row(title: String, r: BtResult, col: Int) {
             val c = vbox().apply {
@@ -896,19 +901,49 @@ class MainActivity : Activity() {
             h.addView(mono(title, 11f, col, true), LinearLayout.LayoutParams(0, W, 1f))
             h.addView(mono("%+.2f%%".format(r.totalPct), 14f, C.pnl(r.totalPct), true))
             c.addView(h)
-            c.addView(mono("puan ${r.minScore.toInt()}+ · ZK ${r.slAtr}×ATR · KA ${r.tpAtr}×ATR", 10.5f, C.text).apply { setPadding(0, dp(4), 0, 0) })
+            c.addView(mono("giriş: ${r.variant} · puan ${r.minScore.toInt()}+ · ZK ${r.slAtr}×ATR · KA ${r.tpAtr}×ATR", 10.5f, C.text).apply { setPadding(0, dp(4), 0, 0) })
             c.addView(mono("${r.trades} işlem · başarı %${r.winRate.toInt()} · kâr faktörü ${"%.2f".format(r.profitFactor)} · " +
                 "ort. kazanç %${"%.2f".format(r.avgWin)} / kayıp %${"%.2f".format(r.avgLoss)}", 10f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
             btResult.addView(c)
         }
-        row("MEVCUT AYARINIZ", res[0], C.sub)
-        res.drop(1).take(5).forEachIndexed { i, r -> row(if (i == 0) "EN İYİ" else "${i + 1}.", r, if (i == 0) C.green else C.purple) }
-        val worst = res[0].byReason.firstOrNull()
+        row("MEVCUT AYARINIZ", rep.current, C.sub)
+        rep.ranked.take(5).forEachIndexed { i, r -> row(if (i == 0) "EN İYİ" else "${i + 1}.", r, if (i == 0) C.green else C.purple) }
+
+        // komisyon etkisi
+        val fc = vbox().apply {
+            background = rounded(alpha(C.amber, 0x10), dpf(10), dp(1), alpha(C.amber, 0x66)); setPadding(dp(10), dp(8), dp(10), dp(8)); layoutParams = lp(top = 12)
+        }
+        fc.addView(mono("KOMİSYON ETKİSİ (tek yön)", 11f, C.amber, true))
+        val hh = hbox().apply { setPadding(0, dp(6), 0, dp(2)) }
+        listOf("komisyon" to 0, "mevcut" to 92, "en iyi" to 92).forEach { (t, w) ->
+            hh.addView(mono(t, 9.5f, C.faint, true).apply { if (w > 0) gravity = Gravity.END },
+                if (w == 0) LinearLayout.LayoutParams(0, W, 1f) else LinearLayout.LayoutParams(dp(w), W))
+        }
+        fc.addView(hh)
+        for (f in rep.fees) {
+            val r = hbox().apply { setPadding(0, dp(4), 0, dp(4)) }
+            r.addView(mono(if (f.feePct == 0.0) "%0 (komisyonsuz)" else "%${f.feePct}", 11.5f, if (f.feePct == cfg.feePct) C.cyan else C.text, true), LinearLayout.LayoutParams(0, W, 1f))
+            r.addView(mono("%+.2f%%".format(f.current.totalPct), 11.5f, C.pnl(f.current.totalPct), true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(dp(92), W))
+            val bt = f.best?.totalPct ?: 0.0
+            r.addView(mono("%+.2f%%".format(bt), 11.5f, C.pnl(bt), true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(dp(92), W))
+            fc.addView(r)
+        }
+        val gross = rep.fees.firstOrNull { it.feePct == 0.0 }?.current
+        val note = when {
+            gross == null -> ""
+            gross.totalPct <= 0 -> "Komisyonsuz bile zararda: giriş sinyalinin üstünlüğü yok. Komisyonu düşürmek tek başına yetmez."
+            rep.current.totalPct < 0 -> "Komisyonsuz kârda, komisyonla zararda: kârı komisyon yiyor. Daha düşük komisyon veya daha az/büyük hedefli işlem gerekli."
+            else -> "Mevcut komisyonla da kârda görünüyor (geçmiş veride)."
+        }
+        fc.addView(mono(note, 10.5f, C.amber).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
+        btResult.addView(fc)
+
+        val worst = rep.current.byReason.firstOrNull()
         btResult.addView(mono(
             (if (worst != null) "Mevcut ayarda en çok zarar: ${worst.reason} (${worst.count} işlem). " else "") +
-            "Dikkat: geçmişte iyi çalışan ayar gelecekte de çalışacak demek değildir; kısa veriye aşırı uyum riski var. Önce sanal modda deneyin.",
-            10.5f, C.amber).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
-        btBest = res.drop(1).firstOrNull()?.takeIf { it.trades > 0 }
+            "Dikkat: geçmişte iyi çalışan ayar gelecekte de çalışacak demek değildir. Önce sanal modda deneyin.",
+            10.5f, C.faint).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
+        btBest = rep.ranked.firstOrNull()?.takeIf { it.trades > 0 }
         btApply.visibility = if (btBest != null) View.VISIBLE else View.GONE
     }
 
@@ -918,14 +953,16 @@ class MainActivity : Activity() {
         fields["sl_atr"]?.setText(b.slAtr.toString())
         fields["tp_atr"]?.setText(b.tpAtr.toString())
         flagSwitches["atr_stops"]?.isChecked = true
+        flagSwitches["htf"]?.isChecked = b.htf
+        flagSwitches["market_filter"]?.isChecked = b.btc
         saveSettings()
-        Toast.makeText(this, "Uygulandı: puan ${b.minScore.toInt()}+, ZK ${b.slAtr}×ATR, KA ${b.tpAtr}×ATR. Botu yeniden başlatın.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Uygulandı: ${b.variant}, puan ${b.minScore.toInt()}+, ZK ${b.slAtr}×ATR, KA ${b.tpAtr}×ATR. Botu yeniden başlatın.", Toast.LENGTH_LONG).show()
     }
 
     private fun saveSettings() {
         prefs.apiKey = fields["key"]!!.text.toString()
         prefs.apiSecret = fields["secret"]!!.text.toString()
-        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss", "sl_atr", "tp_atr", "min_hold"))
+        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss", "sl_atr", "tp_atr", "min_hold", "fee"))
             prefs.setNum(k, fields[k]!!.text.toString())
         flagSwitches.forEach { (k, sw) -> prefs.setFlag(k, sw.isChecked) }
         prefs.timeframe = tfSel

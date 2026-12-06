@@ -54,7 +54,8 @@ data class Config(
     var dailyMaxLossPct: Double = 10.0,
     var deepScanCount: Int = 25,
     // --- strateji ---
-    var timeframe: String = "5m",          // 1m / 5m / 15m
+    var timeframe: String = "5m",          // 1m / 5m / 15m / 1h
+    var htfTrend: Boolean = true,          // sadece 1 saatlik trend yukarıyken al
     var atrStops: Boolean = true,          // zarar kes / kâr al coinin oynaklığına göre
     var slAtr: Double = 1.5,
     var tpAtr: Double = 3.0,

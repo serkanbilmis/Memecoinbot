@@ -74,6 +74,9 @@ object Analysis {
         m["atr"] = atr
         m["pull"] = if (atr > 0) (recentHigh - close[n]) / close[n] * 100 / atr else 0.0  // tepeden kaç ATR geride
         m["aboveEma21"] = if (close[n] > e21[n]) 1.0 else 0.0
+        // 1 saatlik EMA21'in karşılığı: 21 × (saatteki mum sayısı)
+        val span = 21 * candlesPerHour(cfg.timeframe)
+        if (close.size >= span * 0.6) m["htf"] = if (close[n] > ema(close, span)[n]) 1.0 else 0.0
         val plus = mutableListOf<String>()
         fun add(p: Double, msg: String) { s += p; why += msg; if (p > 0) plus += msg }
 

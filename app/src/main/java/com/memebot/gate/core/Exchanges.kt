@@ -75,6 +75,31 @@ class GateClient(
                 (a[0].dbl() ?: 0.0).toLong() * 1000, a[5].dbl()!!, a[3].dbl()!!, a[4].dbl()!!, a[2].dbl()!!, a[1].dbl() ?: 0.0)
         }.sortedBy { it.ts }
 
+    /** Belirli zaman aralığındaki mumlar (en fazla 1000 nokta). */
+    fun candlesRange(base: String, interval: String, fromSec: Long, toSec: Long): List<Candle> =
+        get("/spot/candlesticks", "currency_pair=${enc(base + "_USDT")}&interval=$interval&from=$fromSec&to=$toSec").arr().mapNotNull {
+            val a = it.arr()
+            if (a.size < 6) null else Candle(
+                (a[0].dbl() ?: 0.0).toLong() * 1000, a[5].dbl()!!, a[3].dbl()!!, a[4].dbl()!!, a[2].dbl()!!, a[1].dbl() ?: 0.0)
+        }
+
+    /** Son [days] günün mumlarını 1000'erli sayfalarla geriye doğru indirir. */
+    fun candlesHistory(base: String, interval: String, days: Double): List<Candle> {
+        val step = (minutesPerCandle(interval) * 60).toLong()
+        val now = System.currentTimeMillis() / 1000
+        val start = now - (days * 86400).toLong()
+        val out = HashMap<Long, Candle>()
+        var to = now
+        while (to > start) {
+            val from = maxOf(start, to - step * 999)
+            val page = try { candlesRange(base, interval, from, to) } catch (e: Exception) { if (out.isEmpty()) throw e else break }
+            if (page.isEmpty()) break
+            page.forEach { out[it.ts] = it }
+            to = from - step
+        }
+        return out.values.sortedBy { it.ts }
+    }
+
     fun flow(base: String, windowMs: Long = 120_000): Flow {
         val cutoff = System.currentTimeMillis() - windowMs
         var b = 0.0; var s = 0.0

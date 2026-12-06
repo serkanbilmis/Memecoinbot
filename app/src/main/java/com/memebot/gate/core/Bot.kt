@@ -65,13 +65,14 @@ fun stopsFor(cfg: Config, atr: Double): DoubleArray =
         (cfg.trailActAtr * atr).coerceIn(0.8, 15.0),
     ) else doubleArrayOf(cfg.stopLossPct, cfg.takeProfitPct, cfg.trailingStopPct, cfg.trailingActivatePct)
 
-fun candlesPerHour(tf: String) = when (tf) { "1m" -> 60; "15m" -> 4; else -> 12 }
-fun minutesPerCandle(tf: String) = when (tf) { "1m" -> 1.0; "15m" -> 15.0; else -> 5.0 }
+fun candlesPerHour(tf: String) = when (tf) { "1m" -> 60; "15m" -> 4; "1h" -> 1; else -> 12 }
+fun minutesPerCandle(tf: String) = when (tf) { "1m" -> 1.0; "15m" -> 15.0; "1h" -> 60.0; else -> 5.0 }
 
 /** Analist ve geçmiş veri testinin ortak "sert eleme" kuralları (sadece mum verisiyle). */
 fun hardFilter(m: Map<String, Double>, cfg: Config): String? = when {
     (m["mom5"] ?: 0.0) > 8 -> "son 5 mumda %${"%.1f".format(m["mom5"])} pump, kovalanmaz"
     (m["rsi"] ?: 50.0) > 82 -> "RSI ${(m["rsi"] ?: 0.0).toInt()}, aşırı alım"
+    cfg.htfTrend && (m["htf"] ?: 1.0) < 0.5 -> "1 saatlik trend aşağı"
     cfg.requirePullback && (m["aboveEma21"] ?: 1.0) < 0.5 -> "fiyat EMA21 altında, trend yok"
     cfg.requirePullback && (m["pull"] ?: 1.0) < 0.4 -> "tepeye çok yakın, geri çekilme bekleniyor"
     cfg.requirePullback && (m["pull"] ?: 0.0) > 3.0 -> "tepeden ${"%.1f".format(m["pull"])} ATR düşmüş, sert düşüş"
@@ -200,7 +201,7 @@ class Bot(
         val batch = (0 until minOf(5, wl.size)).map { wl[(cursor + it) % wl.size] }
         cursor = (cursor + batch.size) % maxOf(wl.size, 1)
         for (sym in batch) {
-            val candles = gate.candles(sym, cfg.timeframe)
+            val candles = gate.candles(sym, cfg.timeframe, 300)
             val flow = gate.flow(sym).also { store.saveFlow("gateio", sym, it) }
             var rflow: Flow? = null
             if (refTickers[sym]?.isNotEmpty() == true) for (ex in refs) {

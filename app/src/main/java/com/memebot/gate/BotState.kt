@@ -94,6 +94,8 @@ class Prefs(ctx: Context) {
             dailyMaxLossPct = num("daily_loss", d.dailyMaxLossPct),
             loopSeconds = num("loop", d.loopSeconds.toDouble()).toInt().coerceAtLeast(2),
             timeframe = timeframe,
+            feePct = num("fee", d.feePct),
+            htfTrend = flag("htf", d.htfTrend),
             atrStops = flag("atr_stops", d.atrStops),
             slAtr = num("sl_atr", d.slAtr),
             tpAtr = num("tp_atr", d.tpAtr),
