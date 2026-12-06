@@ -11,7 +11,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import com.memebot.gate.core.Engine
+import com.memebot.gate.core.Bot
 import com.memebot.gate.core.GateClient
 import com.memebot.gate.core.UrlHttp
 import com.memebot.gate.core.defaultRefs
@@ -63,7 +63,7 @@ class BotService : Service() {
     }
 
     private fun runLoop() {
-        var engine: Engine? = null
+        var bot: Bot? = null
         var closeOnStop = true
         try {
             val prefs = Prefs(this)
@@ -71,13 +71,13 @@ class BotService : Service() {
             val cfg = prefs.config()
             val http = UrlHttp()
             val gate = GateClient(http, prefs.apiKey.ifEmpty { null }, prefs.apiSecret.ifEmpty { null })
-            val eng = Engine(gate, defaultRefs(http), SqliteStore(this), cfg, BotState::log)
-            engine = eng
+            val b = Bot(gate, defaultRefs(http), SqliteStore(this), cfg, BotState::log)
+            bot = b
             BotState.log("Mod: ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT · Gate.io'ya bağlanılıyor...")
             BotState.phase = "Bağlanıyor"
             var tries = 0
             while (BotState.running) {
-                try { eng.init(); break } catch (e: Exception) {
+                try { b.init(); break } catch (e: Exception) {
                     tries++
                     BotState.phase = "Bağlantı hatası"
                     BotState.log("Gate.io'ya bağlanılamadı (${e.javaClass.simpleName}): ${e.message?.take(120)}")
@@ -87,31 +87,25 @@ class BotService : Service() {
                     Thread.sleep(10_000)
                 }
             }
-            if (BotState.running) { BotState.phase = "Çalışıyor"; BotState.log("Bağlandı, tarama başladı ✓") }
+            if (!BotState.running) return
+            b.start()
+            BotState.phase = "Çalışıyor"
+            BotState.log("3 işçi başladı: Tarayıcı · Analist · İcracı ✓")
             var lastNotif = 0L
             while (BotState.running) {
-                val t0 = System.currentTimeMillis()
                 try {
-                    eng.tick()
-                    BotState.phase = "Çalışıyor"
-                } catch (e: Exception) {
-                    BotState.phase = "Bağlantı hatası"
-                    BotState.log("Döngü hatası (${e.javaClass.simpleName}): ${e.message?.take(120)}")
-                    Thread.sleep(5_000)
-                }
-                try {
-                    val st = eng.status(true)
+                    val st = b.status()
                     BotState.status = st
                     BotState.record(st)
+                    BotState.phase = if (st.workers.any { !it.ok }) "Bağlantı hatası" else "Çalışıyor"
                     if (System.currentTimeMillis() - lastNotif > 15_000) {
                         lastNotif = System.currentTimeMillis()
-                        updateNotification("Açık ${st.open.size} | K/Z %+.2f USDT".format(st.realized + st.openPnl))
+                        updateNotification("Açık ${st.open.size} | K/Z %+.2f USDT | ${st.passed} aday".format(st.realized + st.openPnl))
                     }
                 } catch (e: Exception) {
                     BotState.log("Durum hatası: ${e.message?.take(100)}")
                 }
-                val wait = cfg.loopSeconds * 1000L - (System.currentTimeMillis() - t0)
-                if (wait > 0) Thread.sleep(wait)
+                Thread.sleep(1000)
             }
         } catch (e: InterruptedException) {
             BotState.log("Bot kesildi")
@@ -120,11 +114,11 @@ class BotService : Service() {
             CrashLog.save(this, e)
         } finally {
             try {
-                if (closeOnStop && engine != null) {
-                    BotState.log("Açık pozisyonlar kapatılıyor...")
-                    engine.closeAll()
+                bot?.let {
+                    if (closeOnStop) BotState.log("İşçiler durduruluyor, açık pozisyonlar kapatılıyor...")
+                    it.stop(closeOnStop)
+                    BotState.status = it.status()
                 }
-                engine?.let { BotState.status = it.status(false) }
             } catch (e: Throwable) {
                 BotState.log("Kapatma hatası: ${e.message}")
             }

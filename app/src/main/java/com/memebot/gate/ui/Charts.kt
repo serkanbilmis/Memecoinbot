@@ -35,7 +35,7 @@ class SparklineView(ctx: Context) : View(ctx) {
             p.cubicTo(cx, y(v[i - 1]), cx, y(v[i]), x(i), y(v[i]))
         }
         val area = Path(p); area.lineTo(w, h); area.lineTo(0f, h); area.close()
-        fill.shader = LinearGradient(0f, 0f, 0f, h, Color.argb(90, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, 0f, 0f, h, alpha(lineColor, 90), alpha(lineColor, 0), Shader.TileMode.CLAMP)
         canvas.drawPath(area, fill)
         line.color = lineColor
         canvas.drawPath(p, line)
@@ -87,10 +87,10 @@ class TradeChartView(ctx: Context) : View(ctx) {
             val x = plotL + i * (w - plotL - context.dpf(6)) / (ps.size - 1)
             if (i == 0) path.moveTo(x, y(d)) else path.lineTo(x, y(d))
         }
-        pricePaint.color = if (ps.last() >= entry) C.primary else C.amber
+        pricePaint.color = if (ps.last() >= entry) C.cyan else C.amber
         canvas.drawPath(path, pricePaint)
         val lx = w - context.dpf(6); val ly = y(ps.last())
-        halo.color = if (ps.last() >= entry) Color.argb(50, 37, 99, 235) else Color.argb(50, 245, 158, 11)
+        halo.color = alpha(pricePaint.color, 60)
         dot.color = pricePaint.color
         canvas.drawCircle(lx, ly, context.dpf(7), halo)
         canvas.drawCircle(lx, ly, context.dpf(3.5f), dot)

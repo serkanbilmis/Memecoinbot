@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-data class Score(val value: Double, val reasons: List<String>)
+data class Score(val value: Double, val reasons: List<String>, val m: Map<String, Double> = emptyMap(), val plus: List<String> = emptyList())
 
 object Analysis {
     fun ema(v: List<Double>, n: Int): List<Double> {
@@ -57,7 +57,9 @@ object Analysis {
         val rising = close[n] > close[n - 3]
 
         var s = 50.0; val why = mutableListOf<String>()
-        fun add(p: Double, msg: String) { s += p; why += msg }
+        val m = hashMapOf("rsi" to r, "vol" to volRatio, "mom5" to mom5, "mom15" to mom15)
+        val plus = mutableListOf<String>()
+        fun add(p: Double, msg: String) { s += p; why += msg; if (p > 0) plus += msg }
 
         when {
             e9[n] > e21[n] && e21[n] > e50[n] -> add(12.0, "EMA9>21>50 yükseliş")
@@ -86,11 +88,13 @@ object Analysis {
 
         if (t != null && t.ask > 0 && t.bid > 0) {
             val spread = (t.ask - t.bid) / t.ask * 100
+            m["spread"] = spread
             if (spread > cfg.maxSpreadPct) add(-20.0, "spread geniş %${"%.2f".format(spread)}")
         }
 
         if (flow != null && flow.total > 0) {
             val imb = (flow.buy - flow.sell) / flow.total
+            m["imb"] = imb
             if (imb > 0.25) add(8.0, "alıcı baskın (${"%+.2f".format(imb)})")
             else if (imb < -0.25) add(-8.0, "satıcı baskın (${"%+.2f".format(imb)})")
         }
@@ -103,11 +107,12 @@ object Analysis {
             if (t != null) {
                 val refPrice = refs.map { it.last }.average()
                 val prem = (t.last / refPrice - 1) * 100
+                m["prem"] = prem
                 if (prem < -0.4) add(5.0, "Gate ucuz %${"%.2f".format(prem)}")
                 else if (prem > 0.8) add(-8.0, "Gate pahalı %${"%+.2f".format(prem)}")
             }
         }
-        return Score(s.coerceIn(0.0, 100.0), why)
+        return Score(s.coerceIn(0.0, 100.0), why, m, plus)
     }
 
     fun exitSignal(c: List<Candle>): String? {

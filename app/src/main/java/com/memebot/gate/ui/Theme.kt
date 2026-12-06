@@ -11,21 +11,26 @@ import android.widget.TextView
 
 /** Uygulamanın renk paleti ve küçük arayüz yardımcıları. */
 object C {
-    val bg = Color.parseColor("#F3F5FA")
-    val card = Color.WHITE
-    val text = Color.parseColor("#0F172A")
-    val sub = Color.parseColor("#64748B")
-    val faint = Color.parseColor("#94A3B8")
-    val line = Color.parseColor("#E2E8F0")
-    val primary = Color.parseColor("#2563EB")
-    val primaryDark = Color.parseColor("#4338CA")
-    val chip = Color.parseColor("#EEF2FF")
-    val green = Color.parseColor("#16A34A")
-    val greenBg = Color.parseColor("#DCFCE7")
-    val red = Color.parseColor("#DC2626")
-    val redBg = Color.parseColor("#FEE2E2")
+    val bg = Color.parseColor("#07090D")
+    val card = Color.parseColor("#0F131A")
+    val card2 = Color.parseColor("#151A24")
+    val text = Color.parseColor("#E6EDF3")
+    val sub = Color.parseColor("#8B95A5")
+    val faint = Color.parseColor("#5B6575")
+    val line = Color.parseColor("#1E2532")
+    val primary = Color.parseColor("#3B82F6")
+    val primaryDark = Color.parseColor("#6366F1")
+    val chip = Color.parseColor("#1A2030")
+    val green = Color.parseColor("#22C55E")
+    val greenBg = Color.parseColor("#0E2A19")
+    val red = Color.parseColor("#EF4444")
+    val redBg = Color.parseColor("#2B1215")
     val amber = Color.parseColor("#F59E0B")
-    val amberBg = Color.parseColor("#FEF3C7")
+    val amberBg = Color.parseColor("#2A1F0A")
+    val cyan = Color.parseColor("#22D3EE")
+    val cyanBg = Color.parseColor("#0A2630")
+    val purple = Color.parseColor("#A78BFA")
+    val purpleBg = Color.parseColor("#1D1733")
     val avatars = intArrayOf(
         Color.parseColor("#6366F1"), Color.parseColor("#0EA5E9"), Color.parseColor("#F97316"),
         Color.parseColor("#10B981"), Color.parseColor("#EC4899"), Color.parseColor("#8B5CF6"),
@@ -35,6 +40,8 @@ object C {
     fun pnlBg(v: Double) = if (v >= 0) greenBg else redBg
     fun avatar(sym: String) = avatars[Math.abs(sym.hashCode()) % avatars.size]
 }
+
+fun alpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
 
 fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density).toInt()
 fun Context.dpf(v: Number): Float = v.toFloat() * resources.displayMetrics.density
@@ -57,8 +64,7 @@ fun Context.vbox() = LinearLayout(this).apply { orientation = LinearLayout.VERTI
 fun Context.hbox() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
 fun Context.card(pad: Int = 16) = vbox().apply {
-    background = rounded(C.card, dpf(20))
-    elevation = dpf(1.5)
+    background = rounded(C.card, dpf(16), dp(1), C.line)
     setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
 }
 
@@ -94,4 +100,18 @@ fun pct(x: Double) = "%+.2f%%".format(x)
 fun ago(ms: Long): String {
     val m = (System.currentTimeMillis() - ms) / 60000
     return when { m < 1 -> "şimdi"; m < 60 -> "${m}dk"; m < 1440 -> "${m / 60}sa ${m % 60}dk"; else -> "${m / 1440}g" }
+}
+
+/** Terminal görünümlü eş aralıklı yazı. */
+fun Context.mono(s: String = "", size: Float = 12f, color: Int = C.text, bold: Boolean = false) = TextView(this).apply {
+    text = s; textSize = size; setTextColor(color)
+    typeface = if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
+    includeFontPadding = false
+}
+
+/** Çerçeveli, eş aralıklı küçük etiket (GİRİŞ, ÇIKIŞ, TARA ...). */
+fun Context.tag(s: String, color: Int, size: Float = 10f) = mono(s, size, color, true).apply {
+    background = rounded(alpha(color, 0x22), dpf(6), dp(1), alpha(color, 0x88))
+    setPadding(dp(7), dp(3), dp(7), dp(3))
+    gravity = Gravity.CENTER
 }

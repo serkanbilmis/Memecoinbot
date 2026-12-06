@@ -83,14 +83,14 @@ class MemoryStore : Store {
     private val closed = mutableListOf<Pair<Boolean, ClosedTrade>>()
     private var nextId = 1L
     var signals = 0; var tickerRows = 0; var flowRows = 0
-    override fun openPositions(live: Boolean) = open.values.filter { it.first == live }.map { it.second }
-    override fun insertPosition(live: Boolean, p: Position): Long { val id = nextId++; open[id] = live to p.copy(id = id); return id }
-    override fun updatePeak(id: Long, peak: Double) { open[id]?.second?.peak = peak }
-    override fun closePosition(live: Boolean, id: Long, t: ClosedTrade) { open.remove(id); closed.add(live to t) }
-    override fun closedTrades(live: Boolean, sinceMs: Long) = closed.filter { it.first == live && it.second.exitTs >= sinceMs }.map { it.second }
-    override fun lastExitTs(live: Boolean, symbol: String) = closed.filter { it.first == live && it.second.symbol == symbol }.maxOfOrNull { it.second.exitTs } ?: 0L
-    override fun saveTickers(exchange: String, tickers: Collection<Ticker>) { tickerRows += tickers.size }
-    override fun saveFlow(exchange: String, symbol: String, flow: Flow) { flowRows++ }
-    override fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>) { signals++ }
-    override fun prune(keepDays: Int) {}
+    @Synchronized override fun openPositions(live: Boolean) = open.values.filter { it.first == live }.map { it.second }
+    @Synchronized override fun insertPosition(live: Boolean, p: Position): Long { val id = nextId++; open[id] = live to p.copy(id = id); return id }
+    @Synchronized override fun updatePeak(id: Long, peak: Double) { open[id]?.second?.peak = peak }
+    @Synchronized override fun closePosition(live: Boolean, id: Long, t: ClosedTrade) { open.remove(id); closed.add(live to t) }
+    @Synchronized override fun closedTrades(live: Boolean, sinceMs: Long) = closed.filter { it.first == live && it.second.exitTs >= sinceMs }.map { it.second }
+    @Synchronized override fun lastExitTs(live: Boolean, symbol: String) = closed.filter { it.first == live && it.second.symbol == symbol }.maxOfOrNull { it.second.exitTs } ?: 0L
+    @Synchronized override fun saveTickers(exchange: String, tickers: Collection<Ticker>) { tickerRows += tickers.size }
+    @Synchronized override fun saveFlow(exchange: String, symbol: String, flow: Flow) { flowRows++ }
+    @Synchronized override fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>) { signals++ }
+    @Synchronized override fun prune(keepDays: Int) {}
 }

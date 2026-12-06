@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,29 +27,38 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.memebot.gate.core.Candidate
 import com.memebot.gate.core.ClosedTrade
+import com.memebot.gate.core.EvType
+import com.memebot.gate.core.Event
 import com.memebot.gate.core.Position
+import com.memebot.gate.core.WorkerInfo
 import com.memebot.gate.ui.C
 import com.memebot.gate.ui.SparklineView
 import com.memebot.gate.ui.TradeChartView
 import com.memebot.gate.ui.ago
+import com.memebot.gate.ui.alpha
 import com.memebot.gate.ui.avatar
 import com.memebot.gate.ui.card
 import com.memebot.gate.ui.dp
 import com.memebot.gate.ui.dpf
-import com.memebot.gate.ui.gradient
 import com.memebot.gate.ui.hbox
 import com.memebot.gate.ui.lp
 import com.memebot.gate.ui.money
+import com.memebot.gate.ui.mono
 import com.memebot.gate.ui.pct
 import com.memebot.gate.ui.pill
 import com.memebot.gate.ui.price
 import com.memebot.gate.ui.rounded
 import com.memebot.gate.ui.signed
 import com.memebot.gate.ui.spacer
+import com.memebot.gate.ui.tag
 import com.memebot.gate.ui.text
 import com.memebot.gate.ui.vbox
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -56,54 +66,78 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val W = LinearLayout.LayoutParams.WRAP_CONTENT
     private val M = LinearLayout.LayoutParams.MATCH_PARENT
+    private val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     // genel
+    private lateinit var header: View
     private lateinit var pageTitle: TextView
     private lateinit var statusPill: TextView
     private val pages = mutableListOf<View>()
     private val navIcons = mutableListOf<ImageView>()
     private val navLabels = mutableListOf<TextView>()
     private var page = 0
-    private val titles = listOf("Panel", "İşlemler", "Tarayıcı", "Kayıtlar", "Ayarlar")
+    private val titles = listOf("Terminal", "İşlemler", "Tarayıcı", "Kayıtlar", "Ayarlar")
 
-    // panel
-    private lateinit var equityText: TextView
-    private lateinit var todayText: TextView
-    private lateinit var todayPill: TextView
-    private lateinit var spark: SparklineView
-    private lateinit var modeChip: TextView
-    private lateinit var exChip: TextView
-    private lateinit var startBtn: LinearLayout
-    private lateinit var startIcon: ImageView
-    private lateinit var startText: TextView
-    private lateinit var statInTrade: TextView
-    private lateinit var statOpen: TextView
-    private lateinit var statReal: TextView
+    // terminal
+    private lateinit var modeTag: TextView
+    private lateinit var playBtn: FrameLayout
+    private lateinit var playIcon: ImageView
+    private lateinit var statusLine: TextView
+    private lateinit var lastTag: TextView
+    private lateinit var balText: TextView
+    private lateinit var tradesText: TextView
+    private lateinit var winsText: TextView
+    private lateinit var lossText: TextView
+    private lateinit var subStats: TextView
+    private lateinit var onlineText: TextView
+    private val workerViews = HashMap<String, WorkerView>()
+    private lateinit var hotGrid: LinearLayout
+    private var hotSig = "-"
+    private lateinit var pipeScan: TextView
+    private lateinit var pipeAnalyst: TextView
+    private lateinit var pipeExec: TextView
+    private lateinit var boxFiltered: TextView
+    private lateinit var boxSize: TextView
+    private lateinit var boxLog: TextView
+    private lateinit var boxEquity: TextView
     private lateinit var openTitle: TextView
-    private lateinit var hotPill: TextView
     private lateinit var tradesRow: LinearLayout
     private lateinit var tradesScroll: HorizontalScrollView
     private lateinit var emptyTrades: View
     private val cards = HashMap<String, TradeCard>()
+    private lateinit var lastSym: TextView
+    private lateinit var lastPnl: TextView
+    private lateinit var lastEntry: TextView
+    private lateinit var lastExit: TextView
+    private lateinit var lastChange: TextView
+    private lateinit var lastSize: TextView
+    private lateinit var lastReason: TextView
+    private lateinit var startBar: View
+    private lateinit var nowBar: View
+    private lateinit var startVal: TextView
+    private lateinit var nowVal: TextView
+    private lateinit var resultWL: TextView
+    private lateinit var spark: SparklineView
+    private lateinit var feed: LinearLayout
+    private var feedSig = "-"
 
     // diğer sayfalar
     private lateinit var histTotal: TextView
     private lateinit var histWin: TextView
     private lateinit var histCount: TextView
     private lateinit var histList: LinearLayout
-    private var histSig = ""
+    private var histSig = "-"
     private var storeTrades: List<ClosedTrade> = emptyList()
     private var storeReadAt = 0L
     private lateinit var scanInfo: TextView
     private lateinit var scanList: LinearLayout
-    private var scanSig = ""
+    private var scanSig = "-"
     private lateinit var logView: TextView
     private val fields = mutableMapOf<String, EditText>()
     private lateinit var liveSwitch: Switch
     private lateinit var closeSwitch: Switch
 
     private var refreshErrorShown = false
-
     private val refresher = object : Runnable {
         override fun run() {
             try { refresh() } catch (e: Exception) {
@@ -118,10 +152,7 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         store = SqliteStore(this)
         window.statusBarColor = C.bg
-        window.navigationBarColor = Color.WHITE
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        window.navigationBarColor = C.card
         setContentView(buildRoot())
         showPage(0)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -133,10 +164,11 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() { super.onResume(); ui.post(refresher) }
+    override fun onPause() { super.onPause(); ui.removeCallbacks(refresher) }
+
     private fun showError(title: String, detail: String) {
-        val tv = text(detail, 11f, C.text).apply {
-            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12))
-        }
+        val tv = mono(detail, 11f, C.text).apply { setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12)) }
         AlertDialog.Builder(this)
             .setTitle(title)
             .setView(ScrollView(this).apply { addView(tv) })
@@ -149,38 +181,32 @@ class MainActivity : Activity() {
             .show()
     }
 
-    override fun onResume() { super.onResume(); ui.post(refresher) }
-    override fun onPause() { super.onPause(); ui.removeCallbacks(refresher) }
-
     // ======================= iskelet =======================
     private fun buildRoot(): View {
         val root = vbox().apply { setBackgroundColor(C.bg) }
 
-        val header = hbox().apply { setPadding(dp(20), dp(18), dp(20), dp(10)) }
-        val titles = vbox()
-        titles.addView(text("Memecoin Bot", 12f, C.sub, true))
-        pageTitle = text("Panel", 26f, C.text, true).apply { setPadding(0, dp(2), 0, 0) }
-        titles.addView(pageTitle)
-        header.addView(titles)
-        header.addView(spacer())
+        val hdr = hbox().apply { setPadding(dp(20), dp(16), dp(20), dp(8)) }
+        pageTitle = text("İşlemler", 24f, C.text, true)
+        hdr.addView(pageTitle); hdr.addView(spacer())
         statusPill = pill("○ Durdu", C.sub, C.line, 12f)
-        header.addView(statusPill)
-        root.addView(header)
+        hdr.addView(statusPill)
+        header = hdr
+        root.addView(hdr)
 
         val content = FrameLayout(this)
-        listOf(buildPanel(), buildHistory(), buildScanner(), buildLogs(), buildSettings()).forEach {
+        listOf(buildTerminal(), buildHistory(), buildScanner(), buildLogs(), buildSettings()).forEach {
             pages += it; content.addView(it, FrameLayout.LayoutParams(M, M))
         }
         root.addView(content, LinearLayout.LayoutParams(M, 0, 1f))
 
         root.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(M, dp(1)))
-        val nav = hbox().apply { setBackgroundColor(Color.WHITE); setPadding(0, dp(8), 0, dp(10)) }
+        val nav = hbox().apply { setBackgroundColor(C.card); setPadding(0, dp(8), 0, dp(10)) }
         val icons = listOf(R.drawable.ic_nav_home, R.drawable.ic_nav_trades, R.drawable.ic_nav_scan, R.drawable.ic_nav_logs, R.drawable.ic_nav_settings)
         icons.forEachIndexed { i, ic ->
             val item = vbox().apply { gravity = Gravity.CENTER; isClickable = true; setOnClickListener { showPage(i) } }
             val iv = ImageView(this).apply { setImageResource(ic) }
-            item.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
-            val lb = text(this@MainActivity.titles[i], 11f, C.faint, true).apply { setPadding(0, dp(4), 0, 0) }
+            item.addView(iv, LinearLayout.LayoutParams(dp(22), dp(22)))
+            val lb = text(titles[i], 11f, C.faint, true).apply { setPadding(0, dp(4), 0, 0) }
             item.addView(lb)
             navIcons += iv; navLabels += lb
             nav.addView(item, LinearLayout.LayoutParams(0, W, 1f))
@@ -192,93 +218,205 @@ class MainActivity : Activity() {
     private fun showPage(i: Int) {
         page = i
         pages.forEachIndexed { j, v -> v.visibility = if (j == i) View.VISIBLE else View.GONE }
-        navIcons.forEachIndexed { j, v -> v.setColorFilter(if (j == i) C.primary else C.faint) }
-        navLabels.forEachIndexed { j, v -> v.setTextColor(if (j == i) C.primary else C.faint) }
+        navIcons.forEachIndexed { j, v -> v.setColorFilter(if (j == i) C.cyan else C.faint) }
+        navLabels.forEachIndexed { j, v -> v.setTextColor(if (j == i) C.cyan else C.faint) }
+        header.visibility = if (i == 0) View.GONE else View.VISIBLE
         pageTitle.text = titles[i]
         try { refresh() } catch (_: Exception) {}
     }
 
-    private fun scrollPage(body: LinearLayout) = ScrollView(this).apply {
+    private fun scrollPage(body: LinearLayout, topPad: Int = 6) = ScrollView(this).apply {
         isVerticalScrollBarEnabled = false
-        body.setPadding(dp(16), dp(6), dp(16), dp(24))
+        body.setPadding(dp(14), dp(topPad), dp(14), dp(24))
         addView(body)
     }
 
-    private fun section(title: String) = text(title, 17f, C.text, true).apply { layoutParams = lp(top = 22, bottom = 10, start = 4) }
+    /** Bölüm başlığı (solda), isteğe bağlı sağ metin; sağ TextView'i döndürür. */
+    private fun label(parent: LinearLayout, s: String, right: String = ""): TextView {
+        val row = hbox().apply { layoutParams = lp(top = 18, bottom = 8, start = 2, end = 2) }
+        row.addView(mono(s, 11f, C.sub, true), LinearLayout.LayoutParams(0, W, 1f))
+        val r = mono(right, 11f, C.faint)
+        row.addView(r)
+        parent.addView(row)
+        return r
+    }
 
-    // ======================= PANEL =======================
-    private fun buildPanel(): View {
+    // ======================= TERMİNAL =======================
+    private fun buildTerminal(): View {
         val body = vbox()
 
-        // Bakiye kartı
-        val bal = vbox().apply {
-            background = gradient(dpf(26), C.primary, C.primaryDark)
-            elevation = dpf(6)
-            setPadding(dp(20), dp(18), dp(20), dp(16))
-        }
-        val chips = hbox()
-        modeChip = pill("SANAL", Color.WHITE, Color.argb(50, 255, 255, 255), 11f)
-        exChip = pill("Gate.io + 5 borsa", Color.WHITE, Color.argb(35, 255, 255, 255), 11f)
-        chips.addView(modeChip); chips.addView(spacer(8, 1)); chips.addView(exChip)
-        bal.addView(chips)
-        bal.addView(text("Toplam Varlık", 13f, Color.argb(200, 255, 255, 255)).apply { layoutParams = lp(top = 16) })
-        equityText = text("$0.00", 34f, Color.WHITE, true).apply { layoutParams = lp(top = 6) }
-        bal.addView(equityText)
-        val today = hbox().apply { layoutParams = lp(top = 8) }
-        todayText = text("Bugün $0.00", 14f, Color.argb(220, 255, 255, 255))
-        todayPill = pill("+0.00%", Color.WHITE, C.green, 11f)
-        today.addView(todayText); today.addView(spacer(10, 1)); today.addView(todayPill)
-        bal.addView(today)
-        spark = SparklineView(this)
-        bal.addView(spark, lp(h = dp(74), top = 10))
-        body.addView(bal)
+        // pencere çubuğu
+        val chrome = hbox().apply { layoutParams = lp(top = 10, bottom = 12) }
+        chrome.addView(mono("●", 11f, C.red)); chrome.addView(mono(" ●", 11f, C.amber)); chrome.addView(mono(" ●", 11f, C.green))
+        chrome.addView(mono("   meme terminal · 3 işçi · önce gerekçe", 10f, C.faint).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, W, 1f))
+        modeTag = tag("sanal", C.green)
+        chrome.addView(modeTag)
+        body.addView(chrome)
 
-        // Başlat / durdur
-        startBtn = hbox().apply {
-            gravity = Gravity.CENTER; isClickable = true; elevation = dpf(2)
+        // başlık
+        val head = hbox()
+        playBtn = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
+            isClickable = true; elevation = dpf(8)
             setOnClickListener { onStartStop() }
         }
-        startIcon = ImageView(this).apply { setColorFilter(Color.WHITE) }
-        startText = text("Botu Başlat", 16f, Color.WHITE, true).apply { setPadding(dp(8), 0, 0, 0) }
-        startBtn.addView(startIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
-        startBtn.addView(startText)
-        body.addView(startBtn, lp(h = dp(54), top = 14))
+        playIcon = ImageView(this).apply { setColorFilter(Color.BLACK) }
+        playBtn.addView(playIcon, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        head.addView(playBtn, LinearLayout.LayoutParams(dp(68), dp(68)))
+        val ht = vbox().apply { setPadding(dp(14), 0, 0, 0) }
+        val tr = hbox()
+        tr.addView(text("Meme Terminal", 22f, C.text, true)); tr.addView(spacer(8, 1)); tr.addView(tag("v1.3", C.amber))
+        ht.addView(tr)
+        statusLine = mono("○ durdu", 13f, C.sub, true).apply { setPadding(0, dp(6), 0, dp(6)) }
+        ht.addView(statusLine)
+        lastTag = tag("HENÜZ İŞLEM YOK", C.green)
+        ht.addView(lastTag, LinearLayout.LayoutParams(W, W))
+        head.addView(ht, LinearLayout.LayoutParams(0, W, 1f))
+        body.addView(head)
+        body.addView(mono("her işlemin bir gerekçesi var", 11f, C.faint).apply { setPadding(dp(2), dp(10), 0, 0) })
 
-        // İstatistikler
-        val stats = card(14).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = lp(top = 14) }
-        fun stat(label: String): TextView {
-            val col = vbox()
-            val v = text("$0", 17f, C.text, true)
-            col.addView(v); col.addView(text(label, 11f, C.sub).apply { setPadding(0, dp(5), 0, 0) })
-            if (stats.childCount > 0) stats.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(1), M).apply { setMargins(dp(10), 0, dp(10), 0) })
-            stats.addView(col, LinearLayout.LayoutParams(0, W, 1f))
-            return v
+        // istatistik ızgarası
+        val stats = card(14).apply { layoutParams = lp(top = 12) }
+        fun cell(row: LinearLayout, label: String, color: Int): TextView {
+            val c = vbox()
+            val v = mono("0", 24f, color, true)
+            c.addView(v); c.addView(mono(label, 10f, C.faint).apply { setPadding(0, dp(4), 0, 0) })
+            row.addView(c, LinearLayout.LayoutParams(0, W, 1f)); return v
         }
-        statInTrade = stat("Pozisyondaki tutar")
-        statOpen = stat("Açık K/Z")
-        statReal = stat("Gerçekleşen K/Z")
+        val r1 = hbox(); val r2 = hbox().apply { layoutParams = lp(top = 14) }
+        balText = cell(r1, "bakiye", C.text); tradesText = cell(r1, "işlem", C.text)
+        winsText = cell(r2, "kazanç", C.green); lossText = cell(r2, "kayıp", C.red)
+        stats.addView(r1); stats.addView(r2)
+        subStats = mono("", 10.5f, C.sub).apply { setPadding(0, dp(12), 0, 0) }
+        stats.addView(subStats)
         body.addView(stats)
 
-        // Açık işlemler
-        val sh = hbox().apply { layoutParams = lp(top = 22, bottom = 10, start = 4) }
-        openTitle = text("Açık İşlemler (0)", 17f, C.text, true)
-        hotPill = pill("🔥 0 sıcak", C.amber, C.amberBg, 11f)
-        sh.addView(openTitle); sh.addView(spacer(10, 1)); sh.addView(hotPill)
-        body.addView(sh)
-        tradesRow = hbox().apply { setPadding(dp(2), dp(4), dp(8), dp(10)); gravity = Gravity.TOP }
-        tradesScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(tradesRow)
+        // işçiler
+        onlineText = label(body, "İŞÇİLER", "çevrimdışı")
+        listOf(Triple("scan", C.amber, "▣"), Triple("analyst", C.purple, "◆"), Triple("exec", C.cyan, "▶")).forEach { (k, col, glyph) ->
+            val wv = WorkerView(col, glyph); workerViews[k] = wv; body.addView(wv.root)
         }
+
+        // canlı akış
+        label(body, "CANLI AKIŞ · TARA → ANALİZ → İCRA")
+        val flow = card(12)
+        hotGrid = vbox(); flow.addView(hotGrid)
+        val pipe = hbox().apply { layoutParams = lp(top = 12); gravity = Gravity.CENTER }
+        fun node(col: Int): TextView = mono("-", 10f, col, true).apply {
+            gravity = Gravity.CENTER; background = rounded(alpha(col, 0x18), dpf(10), dp(1), alpha(col, 0x77))
+            setPadding(dp(6), dp(8), dp(6), dp(8)); setLineSpacing(0f, 1.2f)
+        }
+        pipeScan = node(C.amber); pipeAnalyst = node(C.purple); pipeExec = node(C.cyan)
+        pipe.addView(pipeScan, LinearLayout.LayoutParams(0, W, 1f)); pipe.addView(mono(" → ", 12f, C.faint))
+        pipe.addView(pipeAnalyst, LinearLayout.LayoutParams(0, W, 1f)); pipe.addView(mono(" → ", 12f, C.faint))
+        pipe.addView(pipeExec, LinearLayout.LayoutParams(0, W, 1f))
+        flow.addView(pipe)
+        fun box(row: LinearLayout, title: String, col: Int, first: Boolean): TextView {
+            val b = vbox().apply { background = rounded(alpha(col, 0x14), dpf(10), dp(1), alpha(col, 0x66)); setPadding(dp(10), dp(8), dp(10), dp(8)) }
+            b.addView(mono(title, 9f, col, true))
+            val v = mono("-", 15f, C.text, true).apply { setPadding(0, dp(4), 0, 0) }
+            b.addView(v)
+            row.addView(b, LinearLayout.LayoutParams(0, W, 1f).apply { if (first) setMargins(0, 0, dp(8), 0) })
+            return v
+        }
+        val b1 = hbox().apply { layoutParams = lp(top = 10) }; val b2 = hbox().apply { layoutParams = lp(top = 8) }
+        boxFiltered = box(b1, "▲ ELENDİ", C.red, true); boxSize = box(b1, "◆ POZİSYON BOYU", C.purple, false)
+        boxLog = box(b2, "● GÜNLÜK", C.amber, true); boxEquity = box(b2, "◉ SON KAPANIŞ", C.cyan, false)
+        flow.addView(b1); flow.addView(b2)
+        body.addView(flow)
+
+        // açık işlemler
+        openTitle = label(body, "AÇIK İŞLEMLER", "0/5")
+        tradesRow = hbox().apply { gravity = Gravity.TOP }
+        tradesScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tradesRow) }
         body.addView(tradesScroll, lp())
-        emptyTrades = card(20).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(text("Açık işlem yok", 15f, C.text, true))
-            addView(text("Bot çalışırken uygun memecoin bulunca burada görünecek.", 13f, C.sub).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
-            })
+        emptyTrades = card(16).apply {
+            addView(mono("pozisyon yok", 13f, C.text, true))
+            addView(mono("İcracı, analistin onayladığı coin gelince alım yapacak.", 11f, C.sub).apply { setPadding(0, dp(6), 0, 0) })
         }
         body.addView(emptyTrades)
-        return scrollPage(body)
+
+        // son işlem
+        label(body, "İŞLEM · GİRİŞ vs ÇIKIŞ")
+        val lastCard = card(14)
+        val lh = hbox()
+        lastSym = mono("-", 22f, C.text, true); lh.addView(lastSym); lh.addView(spacer(8, 1)); lh.addView(tag("LONG", C.cyan))
+        lh.addView(spacer()); lastPnl = mono("", 18f, C.green, true); lh.addView(lastPnl)
+        lastCard.addView(lh)
+        fun kv(k: String): TextView {
+            val r = hbox().apply { layoutParams = lp(top = 6) }
+            r.addView(mono(k, 12f, C.faint), LinearLayout.LayoutParams(dp(70), W))
+            val v = mono("-", 12f, C.text, true); r.addView(v); lastCard.addView(r); return v
+        }
+        lastEntry = kv("giriş"); lastExit = kv("çıkış"); lastChange = kv("değişim"); lastSize = kv("tutar")
+        lastReason = mono("", 11f, C.amber, true).apply { setPadding(0, dp(10), 0, 0) }
+        lastCard.addView(lastReason)
+        body.addView(lastCard)
+
+        // sonuç
+        label(body, "SONUÇ · başlangıç vs şimdi")
+        val res = card(14)
+        fun bar(name: String, col: Int): Pair<View, TextView> {
+            val r = hbox().apply { layoutParams = lp(top = 6) }
+            r.addView(mono(name, 11f, C.faint, true), LinearLayout.LayoutParams(dp(56), W))
+            val track = FrameLayout(this).apply { background = rounded(C.card2, dpf(4)) }
+            val fill = View(this).apply { background = rounded(col, dpf(4)) }
+            track.addView(fill, FrameLayout.LayoutParams(0, dp(6)))
+            r.addView(track, LinearLayout.LayoutParams(0, dp(6), 1f))
+            val v = mono("", 12f, C.text, true).apply { setPadding(dp(10), 0, 0, 0); gravity = Gravity.END }
+            r.addView(v, LinearLayout.LayoutParams(dp(104), W))
+            res.addView(r); return fill to v
+        }
+        bar("BAŞLA", C.faint).let { startBar = it.first; startVal = it.second }
+        bar("ŞİMDİ", C.cyan).let { nowBar = it.first; nowVal = it.second }
+        resultWL = mono("", 11f, C.cyan, true).apply { setPadding(dp(56), dp(8), 0, 0) }
+        res.addView(resultWL)
+        spark = SparklineView(this).apply { lineColor = C.green }
+        res.addView(spark, lp(h = dp(64), top = 10))
+        body.addView(res)
+
+        // günlük
+        label(body, "GÜNLÜK", "her karar kayıtlı")
+        feed = card(10)
+        body.addView(feed)
+        return scrollPage(body, 0)
+    }
+
+    private inner class WorkerView(val color: Int, glyph: String) {
+        val root = card(12).apply { layoutParams = lp(bottom = 8) }
+        val name: TextView; val desc: TextView; val tagView: TextView; val rule: TextView; val action: TextView; val count: TextView; val dot: TextView
+        init {
+            val h = hbox()
+            h.addView(mono(glyph, 16f, color, true).apply {
+                gravity = Gravity.CENTER; background = rounded(alpha(color, 0x26), dpf(10), dp(1), alpha(color, 0x77))
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            val t = vbox().apply { setPadding(dp(12), 0, dp(8), 0) }
+            val nr = hbox()
+            name = text("-", 15f, C.text, true); nr.addView(name)
+            dot = mono("  ●", 10f, C.faint); nr.addView(dot)
+            t.addView(nr)
+            desc = text("-", 11.5f, C.sub).apply { setPadding(0, dp(3), 0, 0) }
+            t.addView(desc)
+            h.addView(t, LinearLayout.LayoutParams(0, W, 1f))
+            tagView = tag("-", color); h.addView(tagView)
+            root.addView(h)
+            rule = text("-", 12f, color, true).apply { setPadding(0, dp(10), 0, 0) }
+            root.addView(rule)
+            val ar = hbox().apply { setPadding(0, dp(6), 0, 0) }
+            action = mono("-", 10.5f, C.faint).apply { maxLines = 2 }
+            ar.addView(action, LinearLayout.LayoutParams(0, W, 1f))
+            count = mono("", 10f, C.faint); ar.addView(count)
+            root.addView(ar)
+        }
+        fun bind(w: WorkerInfo, running: Boolean) {
+            name.text = w.name; desc.text = w.desc; tagView.text = w.tag; rule.text = w.rule
+            action.text = "son: " + w.action
+            count.text = if (w.count > 0) " x${w.count}" else ""
+            val active = running && System.currentTimeMillis() - w.lastMs < 2500
+            dot.setTextColor(when { !running -> C.faint; !w.ok -> C.red; active -> C.green; else -> C.amber })
+            root.background = rounded(if (active) alpha(color, 0x10) else C.card, dpf(16), dp(if (active) 2 else 1),
+                if (!w.ok && running) C.red else if (active) alpha(color, 0xCC) else C.line)
+        }
     }
 
     private inner class TradeCard(val sym: String) {
@@ -292,42 +430,102 @@ class MainActivity : Activity() {
 
         init {
             val head = hbox()
-            head.addView(avatar(sym, 40))
+            head.addView(avatar(sym, 38))
             val names = vbox().apply { setPadding(dp(10), 0, 0, 0) }
             val nameRow = hbox()
-            nameRow.addView(text("$sym/USDT", 15f, C.text, true))
+            nameRow.addView(mono("$$sym", 15f, C.text, true))
             hot = text(" 🔥", 13f); nameRow.addView(hot)
             names.addView(nameRow)
-            names.addView(text("Spot · Long", 12f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
+            names.addView(mono("spot · long", 11f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
             head.addView(names); head.addView(spacer())
-            time = pill("⏱ 0dk", C.sub, C.bg, 11f); head.addView(time)
+            time = tag("0dk", C.sub); head.addView(time)
             root.addView(head)
-            root.addView(chart, lp(h = dp(118), top = 12))
+            root.addView(chart, lp(h = dp(110), top = 12))
             root.addView(View(this@MainActivity).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 10))
             val foot = hbox().apply { layoutParams = lp(top = 10) }
-            val c1 = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            c1.addView(text("Tutar", 12f, C.sub)); amount = text("$0", 15f, C.text, true).apply { setPadding(0, dp(4), 0, 0) }; c1.addView(amount)
-            val c2 = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            c2.addView(text("K/Z", 12f, C.sub))
+            val c1 = vbox()
+            c1.addView(mono("tutar", 10f, C.faint)); amount = mono("$0", 14f, C.text, true).apply { setPadding(0, dp(4), 0, 0) }; c1.addView(amount)
+            val c2 = vbox()
+            c2.addView(mono("k/z", 10f, C.faint))
             val pr = hbox().apply { setPadding(0, dp(4), 0, 0) }
-            pnl = text("$0", 15f, C.text, true); pnlPill = pill("0%", C.green, C.greenBg, 10f)
+            pnl = mono("$0", 14f, C.text, true); pnlPill = tag("0%", C.green)
             pr.addView(pnl); pr.addView(spacer(6, 1)); pr.addView(pnlPill); c2.addView(pr)
-            foot.addView(c1, LinearLayout.LayoutParams(0, W, 1f)); foot.addView(c2, LinearLayout.LayoutParams(0, W, 1.3f))
+            foot.addView(c1, LinearLayout.LayoutParams(0, W, 1f)); foot.addView(c2, LinearLayout.LayoutParams(0, W, 1.4f))
             root.addView(foot)
-            root.layoutParams = LinearLayout.LayoutParams(dp(286), W).apply { setMargins(0, 0, dp(12), 0) }
+            root.layoutParams = LinearLayout.LayoutParams(dp(280), W).apply { setMargins(0, 0, dp(10), 0) }
         }
 
         fun bind(p: Position, px: Double, tpPct: Double, slPct: Double) {
-            val value = p.amount * px
-            val pl = value - p.cost
+            val pl = p.amount * px - p.cost
             val plPct = (px / p.entryPrice - 1) * 100
-            time.text = "⏱ " + ago(p.entryTs)
+            time.text = ago(p.entryTs)
             amount.text = money(p.cost)
             pnl.text = signed(pl); pnl.setTextColor(C.pnl(pl))
-            pnlPill.text = pct(plPct); pnlPill.setTextColor(C.pnl(pl)); pnlPill.background = rounded(C.pnlBg(pl), dpf(50))
+            val c = C.pnl(pl)
+            pnlPill.text = pct(plPct); pnlPill.setTextColor(c)
+            pnlPill.background = rounded(alpha(c, 0x22), dpf(6), dp(1), alpha(c, 0x88))
             hot.visibility = if (plPct >= 1.0) View.VISIBLE else View.GONE
+            root.background = rounded(C.card, dpf(16), dp(1), if (plPct >= 1.0) alpha(C.amber, 0xAA) else C.line)
             chart.set(BotState.priceSeries(p.symbol).ifEmpty { listOf(p.entryPrice, px) },
                 p.entryPrice, p.entryPrice * (1 + tpPct / 100), p.entryPrice * (1 - slPct / 100))
+        }
+    }
+
+    private fun evStyle(t: EvType): Pair<String, Int> = when (t) {
+        EvType.ENTER -> "GİRİŞ" to C.green
+        EvType.EXIT -> "ÇIKIŞ" to C.cyan
+        EvType.FILTER -> "ELENDİ" to C.red
+        EvType.PASS -> "GEÇTİ" to C.purple
+        EvType.SCAN -> "TARA" to C.amber
+        EvType.ERROR -> "HATA" to C.red
+    }
+
+    private fun renderFeed(events: List<Event>) {
+        val sig = "${events.size}:${events.firstOrNull()?.ts}"
+        if (sig == feedSig) return
+        feedSig = sig
+        feed.removeAllViews()
+        if (events.isEmpty()) {
+            feed.addView(mono("henüz karar yok — botu başlatın", 11f, C.faint).apply { setPadding(dp(6), dp(10), dp(6), dp(10)) })
+            return
+        }
+        events.take(14).forEachIndexed { i, e ->
+            val (name, col) = evStyle(e.type)
+            val row = vbox().apply {
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                if (i == 0) background = rounded(alpha(col, 0x14), dpf(10), dp(1), alpha(col, 0x55))
+            }
+            val top = hbox()
+            top.addView(mono(clock.format(Date(e.ts)).take(5), 11f, C.faint))
+            top.addView(spacer(8, 1))
+            top.addView(tag(name, col).apply { minWidth = dp(64) })
+            top.addView(spacer(10, 1))
+            top.addView(mono("$${e.symbol}", 13f, C.text, true), LinearLayout.LayoutParams(0, W, 1f))
+            e.pnl?.let { top.addView(mono(signed(it), 12f, C.pnl(it), true)) }
+            row.addView(top)
+            row.addView(mono(e.text, 10.5f, alpha(col, 0xCC)).apply { setPadding(dp(46), dp(4), 0, 0); maxLines = 2 })
+            feed.addView(row)
+        }
+    }
+
+    private fun renderHot(hot: List<Pair<String, String>>) {
+        val sig = hot.joinToString { it.first + it.second }
+        if (sig == hotSig) return
+        hotSig = sig
+        hotGrid.removeAllViews()
+        if (hot.isEmpty()) { hotGrid.addView(mono("tarayıcı veri bekliyor...", 11f, C.faint)); return }
+        hot.chunked(2).forEachIndexed { i, pair ->
+            val row = hbox().apply { if (i > 0) layoutParams = lp(top = 8) }
+            pair.forEachIndexed { j, (sym, label) ->
+                val c = vbox().apply {
+                    background = rounded(C.card2, dpf(10), dp(1), alpha(C.amber, 0x99)); setPadding(dp(10), dp(8), dp(10), dp(8))
+                }
+                val t = hbox(); t.addView(mono("$$sym", 13f, C.text, true), LinearLayout.LayoutParams(0, W, 1f)); t.addView(mono("●", 9f, C.amber))
+                c.addView(t); c.addView(mono(label, 10f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
+                row.addView(c, LinearLayout.LayoutParams(0, W, 1f).apply { if (j == 0) setMargins(0, 0, dp(8), 0) })
+            }
+            if (pair.size == 1) row.addView(spacer())
+            hotGrid.addView(row)
         }
     }
 
@@ -336,13 +534,13 @@ class MainActivity : Activity() {
         val body = vbox()
         val sum = card(16).apply { orientation = LinearLayout.HORIZONTAL }
         fun col(label: String): TextView {
-            val c = vbox(); val v = text("-", 18f, C.text, true)
-            c.addView(v); c.addView(text(label, 11f, C.sub).apply { setPadding(0, dp(5), 0, 0) })
+            val c = vbox(); val v = mono("-", 17f, C.text, true)
+            c.addView(v); c.addView(mono(label, 10f, C.faint).apply { setPadding(0, dp(5), 0, 0) })
             sum.addView(c, LinearLayout.LayoutParams(0, W, 1f)); return v
         }
-        histTotal = col("Toplam K/Z"); histWin = col("Başarı oranı"); histCount = col("İşlem sayısı")
+        histTotal = col("toplam k/z"); histWin = col("başarı"); histCount = col("işlem")
         body.addView(sum)
-        body.addView(section("Son işlemler"))
+        label(body, "SON İŞLEMLER")
         histList = card(6)
         body.addView(histList)
         return scrollPage(body)
@@ -358,20 +556,20 @@ class MainActivity : Activity() {
         histSig = sig
         histList.removeAllViews()
         if (trades.isEmpty()) {
-            histList.addView(text("Henüz kapanan işlem yok.", 13f, C.sub).apply { setPadding(dp(12), dp(16), dp(12), dp(16)) })
+            histList.addView(mono("henüz kapanan işlem yok", 12f, C.sub).apply { setPadding(dp(12), dp(16), dp(12), dp(16)) })
             return
         }
         trades.take(60).forEachIndexed { i, t ->
-            if (i > 0) histList.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), start = 58, end = 10))
+            if (i > 0) histList.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), start = 56, end = 10))
             val row = hbox().apply { setPadding(dp(10), dp(12), dp(10), dp(12)) }
-            row.addView(avatar(t.symbol, 38))
+            row.addView(avatar(t.symbol, 36))
             val mid = vbox().apply { setPadding(dp(10), 0, dp(8), 0) }
-            mid.addView(text("${t.symbol}/USDT", 14f, C.text, true))
-            mid.addView(text(t.reason, 12f, C.sub).apply { setPadding(0, dp(3), 0, 0); maxLines = 1 })
+            mid.addView(mono("$${t.symbol}", 13f, C.text, true))
+            mid.addView(mono(t.reason, 10.5f, C.sub).apply { setPadding(0, dp(3), 0, 0); maxLines = 1 })
             row.addView(mid, LinearLayout.LayoutParams(0, W, 1f))
             val right = vbox().apply { gravity = Gravity.END }
-            right.addView(text(signed(t.pnl), 14f, C.pnl(t.pnl), true))
-            right.addView(text("${pct(t.pnlPct)} · ${ago(t.exitTs)}", 11f, C.sub).apply { setPadding(0, dp(3), 0, 0) })
+            right.addView(mono(signed(t.pnl), 13f, C.pnl(t.pnl), true))
+            right.addView(mono("${pct(t.pnlPct)} · ${ago(t.exitTs)}", 10f, C.faint).apply { setPadding(0, dp(3), 0, 0) })
             row.addView(right)
             histList.addView(row)
         }
@@ -380,58 +578,61 @@ class MainActivity : Activity() {
     // ======================= TARAYICI =======================
     private fun buildScanner(): View {
         val body = vbox()
-        scanInfo = text("", 13f, C.sub).apply { setPadding(dp(4), dp(4), dp(4), dp(8)) }
+        scanInfo = mono("", 11f, C.sub).apply { setPadding(dp(4), dp(4), dp(4), dp(8)); setLineSpacing(0f, 1.2f) }
         body.addView(scanInfo)
         scanList = vbox()
         body.addView(scanList)
         return scrollPage(body)
     }
 
-    private fun renderScanner(top: List<Triple<String, Double, List<String>>>, minScore: Double, universe: Int) {
-        scanInfo.text = "Gate.io'da $universe memecoin izleniyor. Her taramada en likit 25 tanesi puanlanır; " +
-            "${minScore.toInt()} puan ve üstü alınır."
-        val sig = top.joinToString { it.first + it.second.toInt() }
+    private fun renderScanner(cands: List<Candidate>, minScore: Double, universe: Int, scanned: Int) {
+        scanInfo.text = "Gate.io'da $universe memecoin · tarayıcı $scanned likit coini sürekli günceller · " +
+            "analist ${minScore.toInt()}+ puan alan ve elemeyi geçenleri onaylar"
+        val sig = cands.joinToString { it.symbol + it.score.toInt() + it.passed }
         if (sig == scanSig) return
         scanSig = sig
         scanList.removeAllViews()
-        if (top.isEmpty()) {
-            scanList.addView(card(20).apply { addView(text("İlk tarama bekleniyor...", 14f, C.sub)) })
+        if (cands.isEmpty()) {
+            scanList.addView(card(18).apply { addView(mono("analist ilk puanları hesaplıyor...", 12f, C.sub)) })
             return
         }
-        for ((sym, score, reasons) in top) {
-            val c = card(14).apply { layoutParams = lp(bottom = 10) }
+        for (c in cands) {
+            val col = when { c.passed -> C.purple; c.filter != null -> C.red; c.score >= 45 -> C.amber; else -> C.faint }
+            val cv = card(12).apply { layoutParams = lp(bottom = 8) }
+            if (c.passed) cv.background = rounded(alpha(C.purple, 0x12), dpf(16), dp(1), alpha(C.purple, 0x99))
             val head = hbox()
-            head.addView(avatar(sym, 36))
-            head.addView(text("$sym/USDT", 15f, C.text, true).apply { setPadding(dp(10), 0, 0, 0) })
-            head.addView(spacer())
-            val col = when { score >= minScore -> C.green; score >= 45 -> C.amber; else -> C.faint }
-            val bgc = when { score >= minScore -> C.greenBg; score >= 45 -> C.amberBg; else -> C.bg }
-            head.addView(pill("${score.toInt()} puan", col, bgc, 12f))
-            c.addView(head)
-            val bar = hbox().apply { layoutParams = lp(h = dp(6), top = 12); background = rounded(C.bg, dpf(6)) }
-            bar.addView(View(this).apply { background = rounded(col, dpf(6)) }, LinearLayout.LayoutParams(0, M, score.toFloat().coerceAtLeast(1f)))
-            bar.addView(View(this), LinearLayout.LayoutParams(0, M, (100 - score).toFloat().coerceAtLeast(0.01f)))
-            c.addView(bar)
-            c.addView(text(reasons.joinToString("  ·  "), 12f, C.sub).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
-            scanList.addView(c)
+            head.addView(avatar(c.symbol, 34))
+            head.addView(mono("$${c.symbol}", 14f, C.text, true).apply { setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, W, 1f))
+            head.addView(tag(if (c.passed) "GEÇTİ" else if (c.filter != null) "ELENDİ" else "BEKLE", col))
+            head.addView(spacer(8, 1))
+            head.addView(mono("${c.score.toInt()}", 16f, col, true))
+            cv.addView(head)
+            val bar = hbox().apply { layoutParams = lp(h = dp(5), top = 10); background = rounded(C.card2, dpf(5)) }
+            bar.addView(View(this).apply { background = rounded(col, dpf(5)) }, LinearLayout.LayoutParams(0, M, c.score.toFloat().coerceAtLeast(1f)))
+            bar.addView(View(this), LinearLayout.LayoutParams(0, M, (100 - c.score).toFloat().coerceAtLeast(0.01f)))
+            cv.addView(bar)
+            c.filter?.let { cv.addView(mono("elendi: $it", 11f, C.red, true).apply { setPadding(0, dp(8), 0, 0) }) }
+            cv.addView(mono(c.reasons.joinToString(" · "), 10.5f, C.sub).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(0f, 1.2f) })
+            scanList.addView(cv)
         }
     }
 
     // ======================= KAYITLAR =======================
     private fun buildLogs(): View {
         val body = vbox()
-        logView = text("", 11f, C.text).apply { typeface = Typeface.MONOSPACE; setLineSpacing(0f, 1.25f) }
-        body.addView(card(14).apply { addView(logView) })
+        logView = mono("", 10.5f, C.text).apply { setLineSpacing(0f, 1.25f); setTextIsSelectable(true) }
+        body.addView(card(12).apply { addView(logView) })
         return scrollPage(body)
     }
 
     // ======================= AYARLAR =======================
     private fun field(key: String, label: String, value: String, type: Int): View {
         val box = vbox()
-        box.addView(text(label, 12f, C.sub, true).apply { setPadding(dp(2), 0, 0, dp(6)) })
+        box.addView(mono(label, 10.5f, C.sub, true).apply { setPadding(dp(2), 0, 0, dp(6)) })
         val e = EditText(this).apply {
-            setText(value); inputType = type; setSingleLine(); textSize = 15f; setTextColor(C.text)
-            background = rounded(C.bg, dpf(12)); setPadding(dp(12), dp(11), dp(12), dp(11))
+            setText(value); inputType = type; setSingleLine(); textSize = 15f; setTextColor(C.text); setHintTextColor(C.faint)
+            typeface = Typeface.MONOSPACE
+            background = rounded(C.card2, dpf(10), dp(1), C.line); setPadding(dp(12), dp(11), dp(12), dp(11))
         }
         fields[key] = e
         box.addView(e)
@@ -444,58 +645,56 @@ class MainActivity : Activity() {
         val pwT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         val d = prefs.config()
 
-        body.addView(section("Gate.io API"))
+        label(body, "GATE.IO API")
         val api = card(16)
-        api.addView(field("key", "API Key", prefs.apiKey, pwT))
+        api.addView(field("key", "api key", prefs.apiKey, pwT))
         api.addView(spacer(1, 12))
-        api.addView(field("secret", "API Secret", prefs.apiSecret, pwT))
-        api.addView(text("Anahtara yalnızca Spot Trade izni verin, para çekme iznini kapalı tutun. Anahtarlar telefonda şifreli saklanır.",
-            12f, C.sub).apply { setPadding(0, dp(10), 0, 0) })
+        api.addView(field("secret", "api secret", prefs.apiSecret, pwT))
+        api.addView(mono("Yalnızca Spot Trade izni verin, para çekme kapalı kalsın. Anahtarlar telefonda şifreli saklanır.",
+            10.5f, C.sub).apply { setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f) })
         body.addView(api)
 
-        body.addView(section("Bütçe ve risk"))
+        label(body, "BÜTÇE VE RİSK")
         val risk = card(16)
         val items = listOf(
-            Triple("budget", "Bütçe (USDT)", d.budget), Triple("max_pos", "Maks. coin", d.maxPositions.toDouble()),
-            Triple("tp", "Kâr al %", d.takeProfitPct), Triple("sl", "Zarar kes %", d.stopLossPct),
-            Triple("trail", "İz süren stop %", d.trailingStopPct), Triple("hold", "Maks. süre (dk)", d.maxHoldMinutes),
-            Triple("min_score", "Min. puan", d.minScore), Triple("daily_loss", "Günlük zarar limiti %", d.dailyMaxLossPct),
-            Triple("loop", "Döngü (sn)", d.loopSeconds.toDouble()),
+            Triple("budget", "bütçe (usdt)", d.budget), Triple("max_pos", "maks. coin", d.maxPositions.toDouble()),
+            Triple("tp", "kâr al %", d.takeProfitPct), Triple("sl", "zarar kes %", d.stopLossPct),
+            Triple("trail", "iz süren stop %", d.trailingStopPct), Triple("hold", "maks. süre (dk)", d.maxHoldMinutes),
+            Triple("min_score", "min. puan", d.minScore), Triple("daily_loss", "günlük zarar %", d.dailyMaxLossPct),
         )
         items.chunked(2).forEachIndexed { i, pair ->
             val row = hbox().apply { gravity = Gravity.TOP; if (i > 0) layoutParams = lp(top = 12) }
-            pair.forEachIndexed { j, (k, label, v) ->
+            pair.forEachIndexed { j, (k, lbl, v) ->
                 val s = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
-                row.addView(field(k, label, s, numT), LinearLayout.LayoutParams(0, W, 1f).apply { if (j == 0) setMargins(0, 0, dp(10), 0) })
+                row.addView(field(k, lbl, s, numT), LinearLayout.LayoutParams(0, W, 1f).apply { if (j == 0) setMargins(0, 0, dp(10), 0) })
             }
-            if (pair.size == 1) row.addView(spacer())
             risk.addView(row)
         }
         body.addView(risk)
 
-        body.addView(section("Çalışma"))
+        label(body, "ÇALIŞMA")
         val run = card(16)
-        fun sw(label: String, sub: String, on: Boolean): Switch {
+        fun sw(title: String, sub: String, on: Boolean): Switch {
             val row = hbox().apply { setPadding(0, dp(4), 0, dp(4)) }
-            val t = vbox(); t.addView(text(label, 15f, C.text, true)); t.addView(text(sub, 12f, C.sub).apply { setPadding(0, dp(3), dp(8), 0) })
+            val t = vbox(); t.addView(text(title, 15f, C.text, true)); t.addView(mono(sub, 10.5f, C.sub).apply { setPadding(0, dp(4), dp(8), 0) })
             row.addView(t, LinearLayout.LayoutParams(0, W, 1f))
             val s = Switch(this).apply { isChecked = on }
             row.addView(s); run.addView(row); return s
         }
-        liveSwitch = sw("Gerçek işlem", "Kapalıyken sanal parayla çalışır", prefs.live)
+        liveSwitch = sw("Gerçek işlem", "kapalıyken sanal parayla çalışır", prefs.live)
         run.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 8, bottom = 8))
-        closeSwitch = sw("Durdurunca sat", "Bot durunca açık pozisyonları kapat", prefs.closeOnStop)
+        closeSwitch = sw("Durdurunca sat", "bot durunca açık pozisyonları kapat", prefs.closeOnStop)
         body.addView(run)
 
-        body.addView(text("Kaydet", 16f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = rounded(C.primary, dpf(16)); isClickable = true
+        body.addView(text("Kaydet", 16f, Color.BLACK, true).apply {
+            gravity = Gravity.CENTER; background = rounded(C.cyan, dpf(14)); isClickable = true
             setOnClickListener { saveSettings(); Toast.makeText(this@MainActivity, "Kaydedildi. Bot yeniden başlatılınca geçerli olur.", Toast.LENGTH_SHORT).show() }
         }, lp(h = dp(52), top = 18))
-        body.addView(text("Pil optimizasyonunu kapat", 15f, C.primary, true).apply {
-            gravity = Gravity.CENTER; background = rounded(C.card, dpf(16), dp(1), C.line); isClickable = true
+        body.addView(text("Pil optimizasyonunu kapat", 15f, C.cyan, true).apply {
+            gravity = Gravity.CENTER; background = rounded(C.card, dpf(14), dp(1), C.line); isClickable = true
             setOnClickListener { requestBatteryExemption() }
         }, lp(h = dp(50), top = 10))
-        body.addView(text("Yatırım tavsiyesi değildir. Memecoinler çok oynaktır; önce sanal modda deneyin.", 12f, C.faint).apply {
+        body.addView(mono("Yatırım tavsiyesi değildir. Memecoinler çok oynaktır; önce sanal modda deneyin.", 10.5f, C.faint).apply {
             gravity = Gravity.CENTER; setPadding(dp(8), dp(16), dp(8), 0)
         })
         return scrollPage(body)
@@ -504,7 +703,7 @@ class MainActivity : Activity() {
     private fun saveSettings() {
         prefs.apiKey = fields["key"]!!.text.toString()
         prefs.apiSecret = fields["secret"]!!.text.toString()
-        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss", "loop"))
+        for (k in listOf("budget", "max_pos", "tp", "sl", "trail", "hold", "min_score", "daily_loss"))
             prefs.setNum(k, fields[k]!!.text.toString())
         prefs.live = liveSwitch.isChecked
         prefs.closeOnStop = closeSwitch.isChecked
@@ -514,6 +713,7 @@ class MainActivity : Activity() {
     // ======================= eylemler =======================
     private fun onStartStop() {
         if (BotState.running) {
+            BotState.log("Durdur'a basıldı")
             startService(Intent(this, BotService::class.java).setAction(BotService.ACTION_STOP))
             return
         }
@@ -573,58 +773,81 @@ class MainActivity : Activity() {
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
+    private val idleWorkers = listOf(
+        WorkerInfo("scan", "TARAYICI", "TARA", "Borsaları tarar, mum ve alış/satış akışı çıkarır", "sadece veri toplar, işlem yapmaz", "durdu", "bot başlatılınca çalışır", 0, 0, true),
+        WorkerInfo("analyst", "ANALİST", "ANALİZ", "Tarayıcının verisinden alınabilir coinleri puanlar", "elemeyi geçmeyen hiçbir coin alınmaz", "durdu", "bot başlatılınca çalışır", 0, 0, true),
+        WorkerInfo("exec", "İCRACI", "İCRA", "En iyi 5 coini alır, kâr al / zarar kes ile satar", "her işlemin bir gerekçesi var", "durdu", "bot başlatılınca çalışır", 0, 0, true),
+    )
+
     // ======================= yenileme =======================
     private fun refresh() {
         val running = BotState.running
         val st = BotState.status
-
-        val phase = if (running) BotState.phase else if (BotState.phase == "Başlatılıyor") "Başlatılıyor" else "Durdu"
-        val (pfg, pbg) = when (phase) {
-            "Çalışıyor" -> C.green to C.greenBg
-            "Bağlantı hatası" -> C.red to C.redBg
-            "Durdu" -> C.sub to C.line
-            else -> C.amber to C.amberBg
-        }
-        statusPill.text = (if (phase == "Durdu") "○ " else "● ") + phase
-        statusPill.setTextColor(pfg)
-        statusPill.background = rounded(pbg, dpf(50))
-
-        startText.text = if (running) "Botu Durdur" else "Botu Başlat"
-        startIcon.setImageResource(if (running) R.drawable.ic_stop else R.drawable.ic_play)
-        startBtn.background = rounded(if (running) C.red else C.text, dpf(16))
-
         val live = st?.live ?: prefs.live
         val cfg = if (running && st != null) st.cfg else prefs.config()
+
+        val phase = if (running) BotState.phase else if (BotState.phase == "Başlatılıyor") "Başlatılıyor" else "Durdu"
+        val pc = when (phase) { "Çalışıyor" -> C.green; "Bağlantı hatası" -> C.red; "Durdu" -> C.sub; else -> C.amber }
+        statusPill.text = (if (phase == "Durdu") "○ " else "● ") + phase
+        statusPill.setTextColor(pc)
+        statusPill.background = rounded(alpha(pc, 0x22), dpf(50), dp(1), alpha(pc, 0x66))
+        statusLine.text = (if (phase == "Durdu") "○ " else "● ") + phase.lowercase(Locale("tr")) + (if (running) " · " + clock.format(Date()) else "")
+        statusLine.setTextColor(pc)
+        playIcon.setImageResource(if (running) R.drawable.ic_stop else R.drawable.ic_play)
+        val mc = if (live) C.red else C.green
+        modeTag.text = if (live) "gerçek" else "sanal"
+        modeTag.setTextColor(mc)
+        modeTag.background = rounded(alpha(mc, 0x22), dpf(6), dp(1), alpha(mc, 0x88))
+
         if (!running && System.currentTimeMillis() - storeReadAt > 10_000) {
             storeReadAt = System.currentTimeMillis()
             storeTrades = try { store.closedTrades(live, 0) } catch (_: Exception) { emptyList() }
         }
-        val trades = if (running && st != null) st.recent else storeTrades
-        val realized = if (running && st != null) st.realized else storeTrades.sumOf { it.pnl }
-        val openPnl = if (running && st != null) st.openPnl else 0.0
-        val open = if (running && st != null) st.open else emptyList()
+        val live2 = running && st != null
+        val trades = if (live2) st!!.recent else storeTrades
+        val realized = if (live2) st!!.realized else storeTrades.sumOf { it.pnl }
+        val openPnl = if (live2) st!!.openPnl else 0.0
+        val open = if (live2) st!!.open else emptyList()
+        val equity = cfg.budget + realized + openPnl
+        val wins = if (live2) st!!.wins else trades.count { it.pnl > 0 }
+        val losses = if (live2) st!!.losses else trades.size - wins
+        val tradeCount = if (live2) st!!.trades else trades.size
 
-        // Bakiye kartı
-        modeChip.text = if (live) "GERÇEK MOD" else "SANAL MOD"
-        modeChip.background = rounded(if (live) C.red else Color.argb(50, 255, 255, 255), dpf(50))
-        equityText.text = money(cfg.budget + realized + openPnl)
-        val day0 = dayStart()
-        val todayPnl = trades.filter { it.exitTs >= day0 }.sumOf { it.pnl } + openPnl
-        todayText.text = "Bugün " + signed(todayPnl)
-        todayPill.text = pct(if (cfg.budget > 0) todayPnl / cfg.budget * 100 else 0.0)
-        todayPill.background = rounded(if (todayPnl >= 0) C.green else C.red, dpf(50))
-        spark.values = BotState.equitySeries()
+        // istatistikler
+        balText.text = money(equity)
+        tradesText.text = tradeCount.toString()
+        winsText.text = wins.toString()
+        lossText.text = losses.toString()
+        val todayPnl = trades.filter { it.exitTs >= dayStart() }.sumOf { it.pnl } + openPnl
+        subStats.text = "açık k/z ${signed(openPnl)} · bugün ${signed(todayPnl)}"
 
-        // İstatistikler
-        statInTrade.text = money(open.sumOf { it.first.cost })
-        statOpen.text = signed(openPnl); statOpen.setTextColor(C.pnl(openPnl))
-        statReal.text = signed(realized); statReal.setTextColor(C.pnl(realized))
+        val last = trades.firstOrNull()
+        val lastEv = st?.events?.firstOrNull()
+        lastTag.text = when {
+            lastEv != null -> "SON: ${evStyle(lastEv.type).first} $${lastEv.symbol}"
+            last != null -> "SON: ÇIKIŞ $${last.symbol}"
+            else -> "HENÜZ İŞLEM YOK"
+        }
 
-        // İşlem kartları
-        openTitle.text = "Açık İşlemler (${open.size})"
-        val hot = open.count { (p, px) -> (px / p.entryPrice - 1) * 100 >= 1.0 }
-        hotPill.text = "🔥 $hot sıcak"
-        hotPill.visibility = if (hot > 0) View.VISIBLE else View.GONE
+        // işçiler
+        val ws = if (running) st?.workers.orEmpty() else emptyList()
+        onlineText.text = if (running && ws.isNotEmpty()) "${ws.count { it.ok }}/3 çevrimiçi" else "çevrimdışı"
+        (if (ws.isEmpty()) idleWorkers else ws).forEach { workerViews[it.key]?.bind(it, running && ws.isNotEmpty()) }
+
+        // canlı akış
+        renderHot(if (running) st?.hot.orEmpty() else emptyList())
+        val filtered = st?.candidates?.count { it.filter != null } ?: 0
+        pipeScan.text = "TARAYICI\n${st?.scanned ?: 0} izlenen"
+        pipeAnalyst.text = "ANALİST\n${st?.passed ?: 0} geçti"
+        pipeExec.text = "İCRACI\n${open.size}/${cfg.maxPositions} açık"
+        boxFiltered.text = "$filtered coin"
+        boxSize.text = "%${(100.0 / cfg.maxPositions).toInt()} bütçe"
+        boxLog.text = "satır #${st?.events?.size ?: 0}"
+        boxEquity.text = last?.let { signed(it.pnl) } ?: "-"
+        boxEquity.setTextColor(last?.let { C.pnl(it.pnl) } ?: C.text)
+
+        // açık işlemler
+        openTitle.text = "${open.size}/${cfg.maxPositions}"
         val syms = open.map { it.first.symbol }.toSet()
         cards.keys.filter { it !in syms }.forEach { tradesRow.removeView(cards.remove(it)!!.root) }
         for ((p, px) in open) {
@@ -634,8 +857,36 @@ class MainActivity : Activity() {
         tradesScroll.visibility = if (open.isEmpty()) View.GONE else View.VISIBLE
         emptyTrades.visibility = if (open.isEmpty()) View.VISIBLE else View.GONE
 
+        // son işlem
+        if (last == null) {
+            lastSym.text = "-"; lastPnl.text = ""; lastEntry.text = "-"; lastExit.text = "-"; lastChange.text = "-"; lastSize.text = "-"
+            lastReason.text = "henüz kapanan işlem yok"
+        } else {
+            lastSym.text = "$${last.symbol}"
+            lastPnl.text = signed(last.pnl); lastPnl.setTextColor(C.pnl(last.pnl))
+            lastEntry.text = price(last.entryPrice); lastExit.text = price(last.exitPrice)
+            lastChange.text = pct((last.exitPrice / last.entryPrice - 1) * 100); lastChange.setTextColor(C.pnl(last.pnl))
+            lastSize.text = money(last.cost)
+            lastReason.text = "gerekçe: ${last.reason} · ${ago(last.exitTs)} önce"
+        }
+
+        // sonuç
+        val mx = maxOf(cfg.budget, equity, 1.0)
+        val trackW = (startBar.parent as? View)?.width ?: 0
+        if (trackW > 0) {
+            startBar.layoutParams = FrameLayout.LayoutParams((trackW * cfg.budget / mx).toInt(), dp(6))
+            nowBar.layoutParams = FrameLayout.LayoutParams((trackW * equity / mx).toInt(), dp(6))
+            nowBar.background = rounded(if (equity >= cfg.budget) C.cyan else C.red, dpf(4))
+        }
+        startVal.text = money(cfg.budget); nowVal.text = money(equity); nowVal.setTextColor(C.pnl(equity - cfg.budget))
+        resultWL.text = "$wins K / $losses Z · ${pct(if (cfg.budget > 0) (equity / cfg.budget - 1) * 100 else 0.0)}"
+        spark.lineColor = if (equity >= cfg.budget) C.green else C.red
+        spark.values = BotState.equitySeries()
+
+        renderFeed(st?.events.orEmpty())
+
         if (page == 1) renderHistory(trades)
-        if (page == 2) renderScanner(st?.top ?: emptyList(), cfg.minScore, st?.universe ?: 0)
+        if (page == 2) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)
         if (page == 3) logView.text = BotState.logText().ifEmpty { "Henüz kayıt yok. Botu başlatın." }
     }
 }
