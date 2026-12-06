@@ -76,7 +76,8 @@ class MainActivity : Activity() {
     private val navIcons = mutableListOf<ImageView>()
     private val navLabels = mutableListOf<TextView>()
     private var page = 0
-    private val titles = listOf("Terminal", "İşlemler", "Tarayıcı", "Kayıtlar", "Ayarlar")
+    private val titles = listOf("Canlı", "Terminal", "İşlemler", "Tarayıcı", "Ayarlar", "Kayıtlar")
+    private lateinit var live: LivePage
 
     // terminal
     private lateinit var modeTag: TextView
@@ -164,8 +165,27 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); ui.post(refresher) }
-    override fun onPause() { super.onPause(); ui.removeCallbacks(refresher) }
+    private val liveTicker = object : Runnable {
+        override fun run() {
+            if (page == 0) try { live.refresh() } catch (e: Exception) {
+                if (!refreshErrorShown) { refreshErrorShown = true; BotState.log("Canlı ekran hatası: ${e.javaClass.simpleName}: ${e.message}") }
+            }
+            ui.postDelayed(this, 250)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LiveFeed.acquire()
+        live.applyScreen()
+        ui.post(refresher); ui.post(liveTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ui.removeCallbacks(refresher); ui.removeCallbacks(liveTicker)
+        LiveFeed.release()
+    }
 
     private fun showError(title: String, detail: String) {
         val tv = mono(detail, 11f, C.text).apply { setTextIsSelectable(true); setPadding(dp(20), dp(12), dp(20), dp(12)) }
@@ -194,14 +214,15 @@ class MainActivity : Activity() {
         root.addView(hdr)
 
         val content = FrameLayout(this)
-        listOf(buildTerminal(), buildHistory(), buildScanner(), buildLogs(), buildSettings()).forEach {
+        live = LivePage(this, prefs) { showPage(1) }
+        listOf(live.build(), buildTerminal(), buildHistory(), buildScanner(), buildSettings(), buildLogs()).forEach {
             pages += it; content.addView(it, FrameLayout.LayoutParams(M, M))
         }
         root.addView(content, LinearLayout.LayoutParams(M, 0, 1f))
 
         root.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(M, dp(1)))
         val nav = hbox().apply { setBackgroundColor(C.card); setPadding(0, dp(8), 0, dp(10)) }
-        val icons = listOf(R.drawable.ic_nav_home, R.drawable.ic_nav_trades, R.drawable.ic_nav_scan, R.drawable.ic_nav_logs, R.drawable.ic_nav_settings)
+        val icons = listOf(R.drawable.ic_nav_live, R.drawable.ic_nav_home, R.drawable.ic_nav_trades, R.drawable.ic_nav_scan, R.drawable.ic_nav_settings)
         icons.forEachIndexed { i, ic ->
             val item = vbox().apply { gravity = Gravity.CENTER; isClickable = true; setOnClickListener { showPage(i) } }
             val iv = ImageView(this).apply { setImageResource(ic) }
@@ -220,7 +241,7 @@ class MainActivity : Activity() {
         pages.forEachIndexed { j, v -> v.visibility = if (j == i) View.VISIBLE else View.GONE }
         navIcons.forEachIndexed { j, v -> v.setColorFilter(if (j == i) C.cyan else C.faint) }
         navLabels.forEachIndexed { j, v -> v.setTextColor(if (j == i) C.cyan else C.faint) }
-        header.visibility = if (i == 0) View.GONE else View.VISIBLE
+        header.visibility = if (i <= 1) View.GONE else View.VISIBLE
         pageTitle.text = titles[i]
         try { refresh() } catch (_: Exception) {}
     }
@@ -379,6 +400,9 @@ class MainActivity : Activity() {
         label(body, "GÜNLÜK", "her karar kayıtlı")
         feed = card(10)
         body.addView(feed)
+        body.addView(mono("tüm kayıtlar →", 12f, C.cyan, true).apply {
+            isClickable = true; gravity = Gravity.END; setPadding(dp(4), dp(12), dp(4), dp(4)); setOnClickListener { showPage(5) }
+        }, lp())
         return scrollPage(body, 0)
     }
 
@@ -885,8 +909,8 @@ class MainActivity : Activity() {
 
         renderFeed(st?.events.orEmpty())
 
-        if (page == 1) renderHistory(trades)
-        if (page == 2) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)
-        if (page == 3) logView.text = BotState.logText().ifEmpty { "Henüz kayıt yok. Botu başlatın." }
+        if (page == 2) renderHistory(trades)
+        if (page == 3) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)
+        if (page == 5) logView.text = BotState.logText().ifEmpty { "Henüz kayıt yok. Botu başlatın." }
     }
 }

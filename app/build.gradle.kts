@@ -11,8 +11,8 @@ android {
         applicationId = "com.memebot.gate"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     buildTypes {
@@ -27,4 +27,5 @@ android {
 
 dependencies {
     implementation("androidx.security:security-crypto:1.0.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

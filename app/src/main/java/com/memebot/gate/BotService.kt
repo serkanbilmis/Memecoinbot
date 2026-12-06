@@ -59,6 +59,7 @@ class BotService : Service() {
             BotState.log("WakeLock alınamadı: ${e.message}")
         }
         BotState.running = true
+        try { LiveFeed.acquire() } catch (_: Throwable) {}
         worker = Thread({ runLoop() }, "bot-loop").apply { start() }
     }
 
@@ -123,6 +124,7 @@ class BotService : Service() {
                 BotState.log("Kapatma hatası: ${e.message}")
             }
             BotState.running = false
+            try { LiveFeed.release() } catch (_: Throwable) {}
             BotState.phase = "Durdu"
             BotState.log("Bot durdu")
             try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}

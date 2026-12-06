@@ -64,6 +64,9 @@ class Prefs(ctx: Context) {
     var live: Boolean
         get() = p.getBoolean("live", false)
         set(v) = p.edit().putBoolean("live", v).apply()
+    var keepScreen: Boolean
+        get() = p.getBoolean("keep_screen", true)
+        set(v) = p.edit().putBoolean("keep_screen", v).apply()
     var closeOnStop: Boolean
         get() = p.getBoolean("close_on_stop", true)
         set(v) = p.edit().putBoolean("close_on_stop", v).apply()
