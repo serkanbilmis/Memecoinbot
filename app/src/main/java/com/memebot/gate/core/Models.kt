@@ -1,0 +1,96 @@
+package com.memebot.gate.core
+
+data class Ticker(
+    val symbol: String,          // "PEPE" (sadece base, quote her zaman USDT)
+    val last: Double,
+    val bid: Double,
+    val ask: Double,
+    val changePct: Double,
+    val quoteVolume: Double,
+)
+
+data class Candle(val ts: Long, val open: Double, val high: Double, val low: Double, val close: Double, val volume: Double)
+
+data class Flow(val buy: Double, val sell: Double) {
+    operator fun plus(o: Flow) = Flow(buy + o.buy, sell + o.sell)
+    val total get() = buy + sell
+}
+
+data class Position(
+    val id: Long,
+    val symbol: String,
+    val entryTs: Long,
+    val entryPrice: Double,
+    val amount: Double,
+    val cost: Double,
+    var peak: Double,
+)
+
+data class ClosedTrade(
+    val symbol: String, val entryPrice: Double, val exitPrice: Double,
+    val cost: Double, val pnl: Double, val pnlPct: Double, val reason: String, val exitTs: Long,
+)
+
+data class Config(
+    var live: Boolean = false,
+    var budget: Double = 100.0,
+    var maxPositions: Int = 5,
+    var loopSeconds: Int = 5,
+    var rescanSeconds: Int = 60,
+    var minQuoteVolume: Double = 300_000.0,
+    var maxSpreadPct: Double = 0.6,
+    var minScore: Double = 60.0,
+    var feePct: Double = 0.2,
+    var takeProfitPct: Double = 3.0,
+    var stopLossPct: Double = 1.8,
+    var trailingActivatePct: Double = 1.5,
+    var trailingStopPct: Double = 1.2,
+    var maxHoldMinutes: Double = 45.0,
+    var cooldownMinutes: Double = 15.0,
+    var dailyMaxLossPct: Double = 10.0,
+    var deepScanCount: Int = 25,
+    var memeSymbols: Set<String> = DEFAULT_MEMES,
+    var memeKeywords: List<String> = listOf("DOGE", "PEPE", "INU", "SHIB", "CAT", "FLOKI", "ELON", "FROG", "BABY"),
+) {
+    companion object {
+        val DEFAULT_MEMES = setOf(
+            "DOGE", "SHIB", "PEPE", "FLOKI", "BONK", "WIF", "BOME", "MEME", "BRETT", "POPCAT", "MOG", "NEIRO",
+            "TURBO", "PNUT", "ACT", "GOAT", "MEW", "BABYDOGE", "DOGS", "SPX", "FARTCOIN", "TRUMP", "PENGU", "MYRO",
+            "WEN", "SLERF", "PEOPLE", "LADYS", "AIDOGE", "ELON", "KISHU", "SAMO", "COQ", "TOSHI", "DEGEN", "PONKE",
+            "GIGA", "MOODENG", "CHILLGUY", "HIPPO", "SUNDOG", "BAN", "LUCE", "CAT", "SNEK", "MICHI", "BILLY", "NPC",
+            "APU", "HMSTR", "CATI", "SIGMA", "RETARDIO",
+        )
+    }
+}
+
+/** Kalıcı kayıt (Android'de SQLite). */
+interface Store {
+    fun openPositions(live: Boolean): List<Position>
+    fun insertPosition(live: Boolean, p: Position): Long
+    fun updatePeak(id: Long, peak: Double)
+    fun closePosition(live: Boolean, id: Long, t: ClosedTrade)
+    fun closedTrades(live: Boolean, sinceMs: Long): List<ClosedTrade>
+    fun lastExitTs(live: Boolean, symbol: String): Long
+    fun saveTickers(exchange: String, tickers: Collection<Ticker>)
+    fun saveFlow(exchange: String, symbol: String, flow: Flow)
+    fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>)
+    fun prune(keepDays: Int)
+}
+
+/** In-memory kayıt (test ve yedek). */
+class MemoryStore : Store {
+    private val open = mutableMapOf<Long, Pair<Boolean, Position>>()
+    private val closed = mutableListOf<Pair<Boolean, ClosedTrade>>()
+    private var nextId = 1L
+    var signals = 0; var tickerRows = 0; var flowRows = 0
+    override fun openPositions(live: Boolean) = open.values.filter { it.first == live }.map { it.second }
+    override fun insertPosition(live: Boolean, p: Position): Long { val id = nextId++; open[id] = live to p.copy(id = id); return id }
+    override fun updatePeak(id: Long, peak: Double) { open[id]?.second?.peak = peak }
+    override fun closePosition(live: Boolean, id: Long, t: ClosedTrade) { open.remove(id); closed.add(live to t) }
+    override fun closedTrades(live: Boolean, sinceMs: Long) = closed.filter { it.first == live && it.second.exitTs >= sinceMs }.map { it.second }
+    override fun lastExitTs(live: Boolean, symbol: String) = closed.filter { it.first == live && it.second.symbol == symbol }.maxOfOrNull { it.second.exitTs } ?: 0L
+    override fun saveTickers(exchange: String, tickers: Collection<Ticker>) { tickerRows += tickers.size }
+    override fun saveFlow(exchange: String, symbol: String, flow: Flow) { flowRows++ }
+    override fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>) { signals++ }
+    override fun prune(keepDays: Int) {}
+}
