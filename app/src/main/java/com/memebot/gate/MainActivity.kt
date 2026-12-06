@@ -36,6 +36,9 @@ import com.memebot.gate.core.Config
 import com.memebot.gate.core.GateClient
 import com.memebot.gate.core.UrlHttp
 import com.memebot.gate.core.reasonStats
+import com.memebot.gate.core.RiskState
+import com.memebot.gate.core.Telegram
+import com.memebot.gate.core.inUniverse
 import com.memebot.gate.core.ClosedTrade
 import com.memebot.gate.core.EvType
 import com.memebot.gate.core.Event
@@ -156,6 +159,13 @@ class MainActivity : Activity() {
     private lateinit var btRun: TextView
     private var btBest: BtResult? = null
     @Volatile private var btRunning = false
+    private lateinit var riskBox: LinearLayout
+    private var riskSig = -1L
+    private val uniChips = mutableMapOf<Boolean, TextView>()
+    private var uniSel = false
+    private val dayChips = mutableMapOf<Int, TextView>()
+    private var daySel = 90
+    private lateinit var tgStatus: TextView
     private lateinit var closeSwitch: Switch
 
     private var refreshErrorShown = false
@@ -196,6 +206,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        LiveFeed.setMode(prefs.flag("all_coins", false))
         LiveFeed.acquire()
         live.applyScreen()
         ui.post(refresher); ui.post(liveTicker)
@@ -331,6 +342,11 @@ class MainActivity : Activity() {
         subStats = mono("", 10.5f, C.sub).apply { setPadding(0, dp(12), 0, 0) }
         stats.addView(subStats)
         body.addView(stats)
+
+        // gündem riski
+        label(body, "GÜNDEM RİSKİ", "korku endeksi · ABD takvimi · haberler")
+        riskBox = card(12)
+        body.addView(riskBox)
 
         // işçiler
         onlineText = label(body, "İŞÇİLER", "çevrimdışı")
@@ -518,6 +534,48 @@ class MainActivity : Activity() {
                 p.entryPrice, p.entryPrice * (1 + (if (p.tpPct > 0) p.tpPct else tpPct) / 100),
                 p.entryPrice * (1 - (if (p.slPct > 0) p.slPct else slPct) / 100))
         }
+    }
+
+    private fun renderRisk(r: RiskState?, running: Boolean) {
+        val sig = if (!running || r == null) 0L else r.updated
+        if (sig == riskSig) return
+        riskSig = sig
+        riskBox.removeAllViews()
+        if (!running || r == null || r.level == "ÖLÇÜLMEDİ") {
+            riskBox.addView(mono(if (running) "ilk ölçüm yapılıyor (her 10 dk'da yenilenir)..." else "bot çalışınca ölçülür · her 10 dakikada yenilenir", 11f, C.faint))
+            return
+        }
+        val col = when (r.level) { "DÜŞÜK" -> C.green; "ORTA" -> C.amber; else -> C.red }
+        val h = hbox()
+        h.addView(tag(r.level, col, 12f)); h.addView(spacer(10, 1))
+        h.addView(mono("${r.score}/100", 16f, col, true), LinearLayout.LayoutParams(0, W, 1f))
+        h.addView(mono(ago(r.updated) + " önce", 10f, C.faint))
+        riskBox.addView(h)
+        val bar = hbox().apply { layoutParams = lp(h = dp(5), top = 10); background = rounded(C.card2, dpf(5)) }
+        bar.addView(View(this).apply { background = rounded(col, dpf(5)) }, LinearLayout.LayoutParams(0, M, r.score.toFloat().coerceAtLeast(1f)))
+        bar.addView(View(this), LinearLayout.LayoutParams(0, M, (100 - r.score).toFloat().coerceAtLeast(0.01f)))
+        riskBox.addView(bar)
+        val eff = when {
+            r.blockEntries -> "etkisi: yeni alım yok"
+            r.sizeMult < 1 -> "etkisi: pozisyonlar %${(r.sizeMult * 100).toInt()} büyüklükte" + (if (r.scoreAdd > 0) ", min. puan +${r.scoreAdd.toInt()}" else "")
+            else -> "etkisi: yok, normal işlem"
+        }
+        riskBox.addView(mono(eff, 11f, col, true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        r.reasons.forEach { riskBox.addView(mono("• $it", 10.5f, C.text).apply { setPadding(0, dp(3), 0, 0); setLineSpacing(0f, 1.15f) }) }
+        if (r.events.isNotEmpty()) {
+            riskBox.addView(mono("ABD MAKRO TAKVİMİ (yüksek etkili)", 9.5f, C.faint, true).apply { setPadding(0, dp(10), 0, dp(2)) })
+            val f = SimpleDateFormat("EEE HH:mm", Locale("tr"))
+            r.events.forEach { e -> riskBox.addView(mono("${f.format(Date(e.ts))}  ${e.title}", 10.5f, C.amber).apply { setPadding(0, dp(2), 0, 0) }) }
+        }
+        if (r.headlines.isNotEmpty()) {
+            riskBox.addView(mono("SON HABERLER", 9.5f, C.faint, true).apply { setPadding(0, dp(10), 0, dp(2)) })
+            r.headlines.take(6).forEach { hd ->
+                riskBox.addView(mono((if (hd.negative) "▼ " else "· ") + hd.title + "  (${hd.source}, ${ago(hd.ts)})", 10f,
+                    if (hd.negative) C.red else C.sub).apply { setPadding(0, dp(3), 0, 0); maxLines = 2 })
+            }
+        }
+        if (r.blocked.isNotEmpty()) riskBox.addView(mono("Olumsuz haber nedeniyle alınmayacak: " + r.blocked.keys.joinToString { "$$it" }, 10.5f, C.red, true).apply { setPadding(0, dp(10), 0, 0) })
+        if (r.errors.isNotEmpty()) riskBox.addView(mono("ulaşılamayan kaynak: " + r.errors.joinToString(", "), 9.5f, C.faint).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun evStyle(t: EvType): Pair<String, Int> = when (t) {
@@ -737,6 +795,23 @@ class MainActivity : Activity() {
         val pwT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         val d = prefs.config()
 
+        label(body, "COİN EVRENİ")
+        val uni = card(16)
+        val ur = hbox()
+        uniSel = prefs.flag("all_coins", false)
+        listOf(false to "Sadece memecoin", true to "Tüm coinler").forEachIndexed { i, (k, lbl) ->
+            val chip = mono(lbl, 13f, C.text, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                setOnClickListener { uniSel = k; paintUni() }
+            }
+            uniChips[k] = chip
+            ur.addView(chip, LinearLayout.LayoutParams(0, W, 1f).apply { if (i == 0) setMargins(0, 0, dp(8), 0) })
+        }
+        uni.addView(ur); paintUni()
+        uni.addView(mono("Tüm coinler: Gate.io'daki tüm USDT pariteleri (stabil ve kaldıraçlı tokenlar hariç). Bot en hacimli 40'ını derin tarar, canlı akış en hacimli 120'yi izler.",
+            10.5f, C.faint).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(0f, 1.2f) })
+        body.addView(uni)
+
         label(body, "GATE.IO API")
         val api = card(16)
         api.addView(field("key", "api key", prefs.apiKey, pwT))
@@ -792,6 +867,7 @@ class MainActivity : Activity() {
         fsw("htf", "1 saatlik trend filtresi", "sadece 1 saatlik grafikte trend yukarıyken al", d.htfTrend)
         fsw("pullback", "Geri çekilme bekle", "pompanın tepesinden alma; EMA21 üstünde geri çekilmede al", d.requirePullback)
         fsw("market_filter", "Piyasa filtresi", "BTC düşerken veya satıcılar baskınken alım yapma", d.marketFilter)
+        fsw("risk_filter", "Gündem riski filtresi", "korku endeksi, ABD verileri ve olumsuz haberlere göre alımı azalt/durdur", d.riskFilter)
         fsw("limit_orders", "Limit emirle al", "en iyi alış fiyatından bekleyen emir; ${d.limitWaitSec} sn'de dolmazsa iptal", d.limitOrders)
         val sr = hbox().apply { gravity = Gravity.TOP; layoutParams = lp(top = 14) }
         sr.addView(field("sl_atr", "zarar kes × ATR", d.slAtr.toString(), numT), LinearLayout.LayoutParams(0, W, 1f).apply { setMargins(0, 0, dp(8), 0) })
@@ -804,13 +880,24 @@ class MainActivity : Activity() {
 
         label(body, "GEÇMİŞ VERİYLE TEST")
         val bt = card(16)
-        bt.addView(mono("Gate.io'dan en likit 20 memecoinin ve BTC'nin son 30 gününü indirir (1 dk'da 5 gün); mevcut ayarınızı ve 36 kombinasyonu " +
+        bt.addView(mono("Gate.io'dan seçili evrendeki en likit 20 coinin ve BTC'nin geçmişini indirir (1 dk mumda en fazla 7 gün); mevcut ayarınızı ve 36 kombinasyonu " +
             "(giriş kuralı × min. puan × zarar kes/kâr al) dener, komisyonun etkisini gösterir. Geçmişte alış/satış akışı verisi olmadığından puan sadece mumlardan hesaplanır.",
             10.5f, C.sub).apply { setLineSpacing(0f, 1.2f) })
         btRun = text("Testi başlat", 15f, Color.BLACK, true).apply {
             gravity = Gravity.CENTER; background = rounded(C.amber, dpf(12)); isClickable = true
             setOnClickListener { runBacktest() }
         }
+        val dr = hbox().apply { layoutParams = lp(top = 12) }
+        daySel = prefs.btDays
+        listOf(30 to "30 gün", 90 to "90 gün (3 ay)").forEachIndexed { i, (k, lbl) ->
+            val chip = mono(lbl, 12.5f, C.text, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(9), 0, dp(9)); isClickable = true
+                setOnClickListener { daySel = k; paintDays() }
+            }
+            dayChips[k] = chip
+            dr.addView(chip, LinearLayout.LayoutParams(0, W, 1f).apply { if (i == 0) setMargins(0, 0, dp(8), 0) })
+        }
+        bt.addView(dr); paintDays()
         bt.addView(btRun, lp(h = dp(46), top = 12))
         btStatus = mono("", 11f, C.amber, true).apply { setPadding(0, dp(10), 0, 0) }
         bt.addView(btStatus)
@@ -821,6 +908,35 @@ class MainActivity : Activity() {
         }
         bt.addView(btApply, lp(h = dp(46), top = 12))
         body.addView(bt)
+
+        label(body, "TELEGRAM BİLDİRİMLERİ")
+        val tgc = card(16)
+        tgc.addView(mono("1) Telegram'da @BotFather'a /newbot yazıp bir bot oluşturun, verdiği token'ı aşağıya girin.\n" +
+            "2) Kendi botunuza Telegram'dan herhangi bir mesaj atın.\n3) 'Chat ID bul'a basın, sonra 'Test mesajı' ile deneyin.",
+            10.5f, C.sub).apply { setLineSpacing(0f, 1.25f) })
+        tgc.addView(field("tg_token", "bot token", prefs.tgToken, pwT).apply { layoutParams = lp(top = 12) })
+        tgc.addView(field("tg_chat", "chat id", prefs.tgChat, InputType.TYPE_CLASS_TEXT).apply { layoutParams = lp(top = 10) })
+        val tgb = hbox().apply { layoutParams = lp(top = 12) }
+        fun tbtn(t: String, act: () -> Unit) = text(t, 14f, C.cyan, true).apply {
+            gravity = Gravity.CENTER; background = rounded(C.card, dpf(12), dp(1), alpha(C.cyan, 0x99)); isClickable = true
+            setPadding(0, dp(12), 0, dp(12)); setOnClickListener { act() }
+        }
+        tgb.addView(tbtn("Chat ID bul") { findChatId() }, LinearLayout.LayoutParams(0, W, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        tgb.addView(tbtn("Test mesajı") { testTelegram() }, LinearLayout.LayoutParams(0, W, 1f))
+        tgc.addView(tgb)
+        tgStatus = mono("", 11f, C.amber, true).apply { setPadding(0, dp(8), 0, 0) }
+        tgc.addView(tgStatus)
+        fun tsw(key: String, title: String, on: Boolean) {
+            tgc.addView(View(this).apply { setBackgroundColor(C.line) }, lp(h = dp(1), top = 10, bottom = 6))
+            val row = hbox()
+            row.addView(text(title, 14f, C.text, true), LinearLayout.LayoutParams(0, W, 1f))
+            val sw = Switch(this).apply { isChecked = on }
+            flagSwitches[key] = sw; row.addView(sw); tgc.addView(row)
+        }
+        tsw("n_trades", "Alım ve satışlar", d.notifyTrades)
+        tsw("n_risk", "Risk, piyasa filtresi ve hatalar", d.notifyRisk)
+        tsw("n_summary", "6 saatte bir özet", d.notifySummary)
+        body.addView(tgc)
 
         label(body, "ÇALIŞMA")
         val run = card(16)
@@ -850,6 +966,44 @@ class MainActivity : Activity() {
         return scrollPage(body)
     }
 
+    private fun paintUni() = uniChips.forEach { (k, v) ->
+        val on = k == uniSel
+        v.setTextColor(if (on) Color.BLACK else C.sub)
+        v.background = rounded(if (on) C.cyan else C.card2, dpf(10), dp(1), if (on) C.cyan else C.line)
+    }
+
+    private fun paintDays() = dayChips.forEach { (k, v) ->
+        val on = k == daySel
+        v.setTextColor(if (on) Color.BLACK else C.sub)
+        v.background = rounded(if (on) C.amber else C.card2, dpf(10), dp(1), if (on) C.amber else C.line)
+    }
+
+    private fun findChatId() {
+        val token = fields["tg_token"]!!.text.toString().trim()
+        if (token.isEmpty()) { tgStatus.text = "Önce bot token'ı girin"; return }
+        tgStatus.text = "aranıyor..."
+        Thread {
+            val id = Telegram.findChatId(UrlHttp(), token)
+            ui.post {
+                if (id != null) { fields["tg_chat"]!!.setText(id); prefs.tgToken = token; prefs.tgChat = id; tgStatus.text = "Chat ID bulundu: $id" }
+                else tgStatus.text = "Bulunamadı. Token'ı kontrol edin ve botunuza Telegram'dan bir mesaj atıp tekrar deneyin."
+            }
+        }.start()
+    }
+
+    private fun testTelegram() {
+        val token = fields["tg_token"]!!.text.toString().trim(); val chat = fields["tg_chat"]!!.text.toString().trim()
+        if (token.isEmpty() || chat.isEmpty()) { tgStatus.text = "Token ve chat id gerekli"; return }
+        tgStatus.text = "gönderiliyor..."
+        Thread {
+            val ok = Telegram(UrlHttp(), token, chat).send("✅ Meme Terminal bağlantı testi başarılı. Bildirimler bu sohbete gelecek.")
+            ui.post {
+                tgStatus.text = if (ok) "Test mesajı gönderildi ✓" else "Gönderilemedi. Token / chat id'yi kontrol edin."
+                if (ok) { prefs.tgToken = token; prefs.tgChat = chat }
+            }
+        }.start()
+    }
+
     private fun paintTf() = tfChips.forEach { (k, v) ->
         val on = k == tfSel
         v.setTextColor(if (on) Color.BLACK else C.sub)
@@ -863,14 +1017,14 @@ class MainActivity : Activity() {
         btRun.text = "Test çalışıyor..."
         btResult.removeAllViews(); btApply.visibility = View.GONE
         val cfg = prefs.config()
-        val days = if (cfg.timeframe == "1m") 5.0 else 30.0
+        val days = if (cfg.timeframe == "1m") minOf(7.0, prefs.btDays.toDouble()) else prefs.btDays.toDouble()
         Thread {
             try {
                 val post = { m: String -> ui.post { btStatus.text = m } }
                 post("Gate.io'ya bağlanılıyor...")
                 val g = GateClient(UrlHttp())
                 g.loadPairs()
-                val memes = g.pairs.keys.filter { b -> b in cfg.memeSymbols || cfg.memeKeywords.any { b.contains(it) } }.toSet()
+                val memes = g.pairs.keys.filter { inUniverse(it, cfg) }.toSet()
                 val top = g.tickers().values.filter { it.symbol in memes }.sortedByDescending { it.quoteVolume }.take(20).map { it.symbol }
                 val data = LinkedHashMap<String, List<Candle>>()
                 top.forEachIndexed { i, sym ->
@@ -966,6 +1120,11 @@ class MainActivity : Activity() {
             prefs.setNum(k, fields[k]!!.text.toString())
         flagSwitches.forEach { (k, sw) -> prefs.setFlag(k, sw.isChecked) }
         prefs.timeframe = tfSel
+        prefs.setFlag("all_coins", uniSel)
+        prefs.btDays = daySel
+        prefs.tgToken = fields["tg_token"]!!.text.toString()
+        prefs.tgChat = fields["tg_chat"]!!.text.toString()
+        LiveFeed.setMode(uniSel)
         prefs.live = liveSwitch.isChecked
         prefs.closeOnStop = closeSwitch.isChecked
         storeReadAt = 0
@@ -1150,6 +1309,7 @@ class MainActivity : Activity() {
         spark.values = BotState.equitySeries()
 
         renderFeed(st?.events.orEmpty())
+        renderRisk(st?.risk, running)
 
         if (page == 2) renderHistory(trades)
         if (page == 3) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)

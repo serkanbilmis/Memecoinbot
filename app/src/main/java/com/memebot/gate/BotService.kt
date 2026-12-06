@@ -12,6 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.memebot.gate.core.Bot
+import com.memebot.gate.core.NotifyQueue
+import com.memebot.gate.core.RiskEngine
+import com.memebot.gate.core.Telegram
 import com.memebot.gate.core.GateClient
 import com.memebot.gate.core.UrlHttp
 import com.memebot.gate.core.defaultRefs
@@ -26,6 +29,7 @@ class BotService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var worker: Thread? = null
+    private var notifier: NotifyQueue? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,7 +63,7 @@ class BotService : Service() {
             BotState.log("WakeLock alınamadı: ${e.message}")
         }
         BotState.running = true
-        try { LiveFeed.acquire() } catch (_: Throwable) {}
+        try { LiveFeed.setMode(Prefs(this).flag("all_coins", false)); LiveFeed.acquire() } catch (_: Throwable) {}
         worker = Thread({ runLoop() }, "bot-loop").apply { start() }
     }
 
@@ -72,7 +76,11 @@ class BotService : Service() {
             val cfg = prefs.config()
             val http = UrlHttp()
             val gate = GateClient(http, prefs.apiKey.ifEmpty { null }, prefs.apiSecret.ifEmpty { null })
-            val b = Bot(gate, defaultRefs(http), SqliteStore(this), cfg, BotState::log)
+            val tg = if (prefs.tgToken.isNotEmpty() && prefs.tgChat.isNotEmpty()) Telegram(http, prefs.tgToken, prefs.tgChat) else null
+            val queue = tg?.let { t -> NotifyQueue { t.send(it) } }
+            notifier = queue
+            val b = Bot(gate, defaultRefs(http), SqliteStore(this), cfg, BotState::log,
+                riskEngine = RiskEngine(http), notify = { m -> queue?.push(m) })
             bot = b
             BotState.log("Mod: ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT · Gate.io'ya bağlanılıyor...")
             BotState.phase = "Bağlanıyor"
@@ -90,6 +98,7 @@ class BotService : Service() {
             }
             if (!BotState.running) return
             b.start()
+            queue?.push("🤖 Bot başladı · ${if (cfg.live) "GERÇEK" else "SANAL"} · ${cfg.budget} USDT · ${b.universe.size} coin · ${cfg.timeframe} mum")
             BotState.phase = "Çalışıyor"
             BotState.log("3 işçi başladı: Tarayıcı · Analist · İcracı ✓")
             var lastNotif = 0L
@@ -124,6 +133,7 @@ class BotService : Service() {
                 BotState.log("Kapatma hatası: ${e.message}")
             }
             BotState.running = false
+            try { notifier?.push("⏹ Bot durdu"); Thread.sleep(1500) } catch (_: Throwable) {}
             try { LiveFeed.release() } catch (_: Throwable) {}
             BotState.phase = "Durdu"
             BotState.log("Bot durdu")

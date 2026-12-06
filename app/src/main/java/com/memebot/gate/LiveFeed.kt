@@ -4,6 +4,7 @@ import com.memebot.gate.core.Config
 import com.memebot.gate.core.GateClient
 import com.memebot.gate.core.LiveData
 import com.memebot.gate.core.UrlHttp
+import com.memebot.gate.core.inUniverse
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -27,6 +28,17 @@ object LiveFeed {
     @Volatile private var wanted = false
     @Volatile private var openedAt = 0L
     private val lock = Object()
+
+    @Volatile var allCoins = false; private set
+
+    /** Memecoin / tüm coinler arasında geçiş: liste yeniden alınır, bağlantı yenilenir. */
+    fun setMode(all: Boolean) = synchronized(lock) {
+        if (all == allCoins) return@synchronized
+        allCoins = all
+        pairs = emptyList()
+        try { ws?.cancel() } catch (_: Throwable) {}
+        ws = null; connected = false
+    }
 
     fun acquire() = synchronized(lock) {
         users++
@@ -54,9 +66,11 @@ object LiveFeed {
                         status = "coin listesi alınıyor..."
                         val g = GateClient(UrlHttp())
                         g.loadPairs()
-                        val cfg = Config()
-                        pairs = g.pairs.keys.filter { b -> b in cfg.memeSymbols || cfg.memeKeywords.any { b.contains(it) } }
-                            .sorted().map { "${it}_USDT" }
+                        val cfg = Config(allCoins = allCoins)
+                        val elig = g.pairs.keys.filter { inUniverse(it, cfg) }.toSet()
+                        // tüm coinlerde en hacimli 120 parite izlenir (telefonu yormamak için)
+                        pairs = (if (allCoins) g.tickers().values.filter { it.symbol in elig }.sortedByDescending { it.quoteVolume }.take(120).map { it.symbol }
+                            else elig.sorted()).map { "${it}_USDT" }
                     }
                     if (ws == null) {
                         if (System.currentTimeMillis() < nextConnectAt) { Thread.sleep(500); continue }
@@ -93,7 +107,7 @@ object LiveFeed {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected = true
                 openedAt = System.currentTimeMillis()
-                status = "canlı · ${pairs.size} memecoin"
+                status = "canlı · ${pairs.size} ${if (allCoins) "coin" else "memecoin"}"
                 // Gate.io: bir abonelikte çok sayıda parite gönderilebilir
                 pairs.chunked(40).forEach { chunk ->
                     webSocket.send(data.subscribeMsg("spot.tickers", chunk))

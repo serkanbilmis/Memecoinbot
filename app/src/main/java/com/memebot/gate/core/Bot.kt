@@ -42,6 +42,7 @@ data class Status(
     val candidates: List<Candidate> = emptyList(), val hot: List<Pair<String, String>> = emptyList(),
     val scanned: Int = 0, val passed: Int = 0, val wins: Int = 0, val losses: Int = 0,
     val regimeOk: Boolean = true, val regime: String = "-", val pending: List<Pending> = emptyList(),
+    val risk: RiskState = RiskState.empty(),
 )
 
 /** Bir işçinin canlı durumu (iş parçacıkları arasında güvenli). */
@@ -68,6 +69,15 @@ fun stopsFor(cfg: Config, atr: Double): DoubleArray =
 fun candlesPerHour(tf: String) = when (tf) { "1m" -> 60; "15m" -> 4; "1h" -> 1; else -> 12 }
 fun minutesPerCandle(tf: String) = when (tf) { "1m" -> 1.0; "15m" -> 15.0; "1h" -> 60.0; else -> 5.0 }
 
+val STABLES = setOf("USDC", "FDUSD", "DAI", "TUSD", "USDP", "BUSD", "USDD", "PYUSD", "EURT", "EURC", "GUSD", "USDE", "USD1",
+    "RLUSD", "USDS", "USDJ", "USTC", "LUSD", "FRAX", "SUSD", "CUSD", "USDX", "USDB", "USDT0", "EUR", "GBP", "TRY")
+private val LEVERAGED = Regex(".*\\d+[LS]$")
+
+/** Coin, seçilen evrende mi? (memecoin listesi ya da stabil/kaldıraçlı hariç tüm coinler) */
+fun inUniverse(base: String, cfg: Config): Boolean =
+    if (cfg.allCoins) base !in STABLES && !LEVERAGED.matches(base)
+    else base in cfg.memeSymbols || cfg.memeKeywords.any { base.contains(it) }
+
 /** Analist ve geçmiş veri testinin ortak "sert eleme" kuralları (sadece mum verisiyle). */
 fun hardFilter(m: Map<String, Double>, cfg: Config): String? = when {
     (m["mom5"] ?: 0.0) > 8 -> "son 5 mumda %${"%.1f".format(m["mom5"])} pump, kovalanmaz"
@@ -89,7 +99,13 @@ class Bot(
     private val scanEveryMs: Long = 2000,
     private val analyzeEveryMs: Long = 2000,
     private val execEveryMs: Long = 1000,
+    private val riskEngine: RiskEngine? = null,
+    private val notify: (String) -> Unit = {},
 ) {
+    @Volatile var risk: RiskState = RiskState.empty(); private set
+    @Volatile private var lastBtcChange: Double? = null
+    private var lastRiskAt = 0L
+    private var lastSummaryAt = 0L
     @Volatile var universe: List<String> = emptyList(); private set
     @Volatile private var tickers: Map<String, Ticker> = emptyMap()
     @Volatile private var tickersAt = 0L
@@ -113,8 +129,9 @@ class Bot(
 
     fun init() {
         gate.loadPairs()
-        universe = gate.pairs.keys.filter { b -> b in cfg.memeSymbols || cfg.memeKeywords.any { b.contains(it) } }.sorted()
-        log("Gate.io'da ${universe.size} memecoin · ${cfg.timeframe} mum · ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT")
+        universe = gate.pairs.keys.filter { inUniverse(it, cfg) }.sorted()
+        lastSummaryAt = now()
+        log("Gate.io'da ${universe.size} ${if (cfg.allCoins) "coin" else "memecoin"} · ${cfg.timeframe} mum · ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT")
     }
 
     fun start() {
@@ -144,6 +161,7 @@ class Bot(
             } catch (e: Exception) {
                 w.fail("${e.javaClass.simpleName}: ${e.message?.take(80)}", now())
                 log("${w.name} hata: ${e.message?.take(100)}")
+                if (cfg.notifyRisk && once("fail:${w.key}", 1_800_000)) notify("⚠️ ${w.name} hata verdi: ${e.message?.take(120)}")
                 try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
             }
             val wait = everyMs - (now() - t0)
@@ -196,6 +214,8 @@ class Bot(
         }
 
         if (now() - lastRegimeAt > 60_000) { lastRegimeAt = now(); measureRegime() }
+        if (riskEngine != null && now() - lastRiskAt > 600_000) { lastRiskAt = now(); refreshRisk() }
+        if (cfg.notifySummary && now() - lastSummaryAt > 6 * 3_600_000) { lastSummaryAt = now(); sendSummary() }
 
         if (wl.isEmpty()) { scanner.did("izlenecek likit coin yok (${all.size} coin tarandı)", now()); return }
         val batch = (0 until minOf(5, wl.size)).map { wl[(cursor + it) % wl.size] }
@@ -236,6 +256,7 @@ class Bot(
                 val e21 = Analysis.ema(btc.map { it.close }, 21).last()
                 val below = btc.last().close < e21
                 parts += "BTC 1s ${"%+.2f".format(ch)}%"
+                lastBtcChange = ch
                 if (ch < -1.0 || (below && ch < -0.4)) { ok = false; parts += "BTC düşüşte" }
             }
         } catch (e: Exception) { parts += "BTC verisi yok" }
@@ -249,8 +270,38 @@ class Bot(
         val was = regimeOk
         regimeOk = !cfg.marketFilter || ok
         regime = (if (!cfg.marketFilter) "filtre kapalı · " else "") + parts.joinToString(" · ")
-        if (was != regimeOk) event(if (regimeOk) EvType.PASS else EvType.FILTER, "PİYASA",
-            if (regimeOk) "piyasa uygun, alımlar açık · $regime" else "piyasa filtresi: yeni alım yok · $regime")
+        if (was != regimeOk) {
+            val msg = if (regimeOk) "piyasa uygun, alımlar açık · $regime" else "piyasa filtresi: yeni alım yok · $regime"
+            event(if (regimeOk) EvType.PASS else EvType.FILTER, "PİYASA", msg)
+            if (cfg.notifyRisk) notify((if (regimeOk) "✅ " else "⛔ ") + msg)
+        }
+    }
+
+    /** Gündem riskini günceller (korku endeksi, makro takvim, haberler). */
+    private fun refreshRisk() {
+        val old = risk.level
+        risk = riskEngine!!.refresh(universe.toSet(), lastBtcChange)
+        log("Gündem riski: ${risk.level} (${risk.score}) · ${risk.reasons.firstOrNull() ?: ""}")
+        if (risk.level != old) {
+            event(if (risk.score >= 50) EvType.FILTER else EvType.SCAN, "RİSK", "risk ${risk.level} (${risk.score}) · ${risk.reasons.take(2).joinToString(" · ")}")
+            if (cfg.notifyRisk && old != "ÖLÇÜLMEDİ" || cfg.notifyRisk && risk.score >= 50)
+                notify("🧭 Gündem riski: ${risk.level} (${risk.score}/100)\n" + risk.reasons.joinToString("\n") { "• $it" } +
+                    (if (cfg.riskFilter) "\nEtkisi: " + when {
+                        risk.blockEntries -> "yeni alım yok"
+                        risk.sizeMult < 1 -> "pozisyonlar %${(risk.sizeMult * 100).toInt()} büyüklükte" + (if (risk.scoreAdd > 0) ", min. puan +${risk.scoreAdd.toInt()}" else "")
+                        else -> "normal"
+                    } else ""))
+        }
+    }
+
+    private fun sendSummary() {
+        val st = status()
+        val day = store.closedTrades(cfg.live, dayStart())
+        notify("📊 Özet (${if (cfg.live) "GERÇEK" else "SANAL"})\n" +
+            "Bakiye: ${"%.2f".format(cfg.budget + st.realized + st.openPnl)} USDT\n" +
+            "Bugün: ${day.size} işlem, ${"%+.2f".format(day.sumOf { it.pnl })} USDT\n" +
+            "Toplam: ${st.trades} işlem, başarı %${st.winRate.toInt()}, ${"%+.2f".format(st.realized)} USDT\n" +
+            "Açık: ${st.open.size} · Piyasa: ${if (regimeOk) "uygun" else "uygun değil"} · Risk: ${risk.level}")
     }
 
     // =====================================================================
@@ -268,7 +319,8 @@ class Bot(
             val flow = s.refFlow?.let { s.flow + it } ?: s.flow
             val sc = Analysis.score(s.candles, t, refsNow[s.symbol].orEmpty(), flow, cfg)
             val m = sc.m
-            val filter = hardFilter(m, cfg) ?: when {
+            val news = if (cfg.riskFilter) risk.blocked[s.symbol] else null
+            val filter = hardFilter(m, cfg) ?: news?.let { "olumsuz haber: ${it.take(70)}" } ?: when {
                 (m["spread"] ?: 0.0) > cfg.maxSpreadPct -> "spread geniş %${"%.2f".format(m["spread"])}"
                 (m["prem"] ?: 0.0) > 1.5 -> "Gate diğer borsalardan %${"%.1f".format(m["prem"])} pahalı"
                 (m["imb"] ?: 0.0) < -0.5 -> "satıcılar baskın"
@@ -324,7 +376,12 @@ class Bot(
             if (once("regime-block", 600_000)) log("Piyasa filtresi: yeni alım yok ($regime)")
             executor.did("$action · piyasa uygun değil, alım yok", now()); return
         }
-        val picks = candidates.filter { it.passed && now() - it.ts < 30_000 }.take(cfg.maxPositions)
+        if (cfg.riskFilter && risk.blockEntries) {
+            if (once("risk-block", 600_000)) log("Gündem riski ${risk.level}: yeni alım yok")
+            executor.did("$action · gündem riski ${risk.level}, alım yok", now()); return
+        }
+        val extra = if (cfg.riskFilter) risk.scoreAdd else 0.0
+        val picks = candidates.filter { it.passed && it.score >= cfg.minScore + extra && now() - it.ts < 30_000 }.take(cfg.maxPositions)
         for (c in picks) {
             val held = store.openPositions(cfg.live)
             if (held.size + pending.size >= cfg.maxPositions) break
@@ -373,7 +430,8 @@ class Bot(
             if (once("dailyloss", 3_600_000)) { log("Günlük zarar limiti doldu, yeni alım yok"); event(EvType.ERROR, "-", "günlük zarar limiti doldu") }
             return false
         }
-        val cost = minOf(cfg.budget / cfg.maxPositions, freeUsdt() * 0.98)
+        val mult = if (cfg.riskFilter) risk.sizeMult else 1.0
+        val cost = minOf(cfg.budget / cfg.maxPositions * mult, freeUsdt() * 0.98)
         val minCost = maxOf(gate.pairs[sym]?.minQuote ?: 1.0, 1.0)
         if (cost < minCost) return false
 
@@ -455,6 +513,8 @@ class Bot(
         store.insertPosition(cfg.live, Position(0, sym, now(), price, amount, cost, price, st[0], st[1], st[2], st[3]))
         log("🟢 ALIŞ $sym @ ${fmt(price)}  ${"%.2f".format(cost)} USDT · zarar kes -%${"%.1f".format(st[0])} / kâr al +%${"%.1f".format(st[1])} · $reason")
         event(EvType.ENTER, sym, "$reason · ZK -%${"%.1f".format(st[0])} KA +%${"%.1f".format(st[1])}")
+        if (cfg.notifyTrades) notify("🟢 ALIŞ $sym (${if (cfg.live) "gerçek" else "sanal"})\nFiyat: ${fmt(price)} · ${"%.2f".format(cost)} USDT\n" +
+            "Zarar kes: -%${"%.1f".format(st[0])} · Kâr al: +%${"%.1f".format(st[1])}\nGerekçe: $reason")
     }
 
     fun sell(p: Position, t: Ticker, reason: String) {
@@ -479,6 +539,8 @@ class Bot(
         store.closePosition(cfg.live, p.id, ClosedTrade(p.symbol, p.entryPrice, price, p.cost, pnl, pct, reason, now()))
         log("${if (pnl >= 0) "✅" else "🔴"} SATIŞ ${p.symbol} @ ${fmt(price)}  ${"%+.2f".format(pnl)} USDT (${"%+.1f".format(pct)}%)  $reason")
         event(EvType.EXIT, p.symbol, reason, pnl)
+        if (cfg.notifyTrades) notify("${if (pnl >= 0) "✅" else "🔴"} SATIŞ ${p.symbol} (${if (cfg.live) "gerçek" else "sanal"})\n" +
+            "${fmt(p.entryPrice)} → ${fmt(price)} · ${"%+.2f".format(pnl)} USDT (${"%+.1f".format(pct)}%)\nGerekçe: $reason")
     }
 
     fun closeAll(reason: String = "bot durduruldu") {
@@ -506,7 +568,7 @@ class Bot(
             listOf(scanner.info(), analyst.info(), executor.info()),
             synchronized(events) { events.toList().take(60) },
             cands.take(20), hot, snapshots.size, cands.count { it.passed }, wins, closed.size - wins,
-            regimeOk, regime, pending.values.toList(),
+            regimeOk, regime, pending.values.toList(), risk,
         )
     }
 

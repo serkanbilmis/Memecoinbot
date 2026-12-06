@@ -36,6 +36,7 @@ class LivePage(private val a: Activity, private val prefs: Prefs, private val op
     lateinit var root: View; private set
     private lateinit var status: TextView
     private lateinit var info: TextView
+    private lateinit var modeLabel: TextView
     private lateinit var screenChip: TextView
     private lateinit var botBanner: LinearLayout
     private lateinit var botText: TextView
@@ -54,7 +55,8 @@ class LivePage(private val a: Activity, private val prefs: Prefs, private val op
         // başlık
         val head = hbox()
         val ht = vbox()
-        ht.addView(mono("GATE.IO · MEMECOIN · ANLIK", 10f, C.faint, true))
+        modeLabel = mono("GATE.IO · MEMECOIN · ANLIK", 10f, C.faint, true)
+        ht.addView(modeLabel)
         ht.addView(text("Canlı Piyasa", 24f, C.text, true).apply { setPadding(0, dp(4), 0, 0) })
         head.addView(ht, LinearLayout.LayoutParams(0, W, 1f))
         status = tag("● bağlanıyor", C.amber, 11f)
@@ -198,6 +200,7 @@ class LivePage(private val a: Activity, private val prefs: Prefs, private val op
         }
         status.text = txt; status.setTextColor(col)
         status.background = rounded(alpha(col, 0x22), a.dpf(6), a.dp(1), alpha(col, 0x88))
+        modeLabel.text = if (LiveFeed.allCoins) "GATE.IO · TÜM COİNLER (en hacimli 120) · ANLIK" else "GATE.IO · MEMECOIN · ANLIK"
         val ticks = d.tickViews()
         info.text = "${d.tradesPerMinute()} işlem/dk · ${ticks.size} coin" +
             (if (!LiveFeed.connected) " · ${LiveFeed.status}" else "")
@@ -205,6 +208,8 @@ class LivePage(private val a: Activity, private val prefs: Prefs, private val op
         // bot bandı
         val ev = BotState.status?.events?.firstOrNull()
         botBanner.background = rounded(alpha(C.purple, 0x14), a.dpf(12), a.dp(1), alpha(C.purple, 0x66))
+        val rk = BotState.status?.risk
+        val riskTxt = if (BotState.running && rk != null && rk.level != "ÖLÇÜLMEDİ") " · risk ${rk.level}" else ""
         botText.text = when {
             !BotState.running -> "Bot durdu · Terminal'den başlatın"
             ev == null -> "Bot çalışıyor · ilk karar bekleniyor"
@@ -212,7 +217,7 @@ class LivePage(private val a: Activity, private val prefs: Prefs, private val op
                 val k = when (ev.type) { EvType.ENTER -> "ALDI"; EvType.EXIT -> "SATTI"; EvType.PASS -> "ONAYLADI"; EvType.FILTER -> "ELEDİ"; EvType.SCAN -> "FARK ETTİ"; EvType.ERROR -> "HATA" }
                 "${clock.format(Date(ev.ts)).take(5)} · $k $${ev.symbol} · ${ev.text}"
             }
-        }
+        } + riskTxt
 
         // baskı
         val (b, s) = d.pressure()

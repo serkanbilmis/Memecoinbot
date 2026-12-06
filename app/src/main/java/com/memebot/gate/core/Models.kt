@@ -56,6 +56,11 @@ data class Config(
     // --- strateji ---
     var timeframe: String = "5m",          // 1m / 5m / 15m / 1h
     var htfTrend: Boolean = true,          // sadece 1 saatlik trend yukarıyken al
+    var allCoins: Boolean = false,         // false: sadece memecoinler, true: Gate.io'daki tüm USDT pariteleri
+    var riskFilter: Boolean = true,        // gündem riskine göre alımı azalt/durdur
+    var notifyTrades: Boolean = true,
+    var notifyRisk: Boolean = true,
+    var notifySummary: Boolean = true,
     var atrStops: Boolean = true,          // zarar kes / kâr al coinin oynaklığına göre
     var slAtr: Double = 1.5,
     var tpAtr: Double = 3.0,

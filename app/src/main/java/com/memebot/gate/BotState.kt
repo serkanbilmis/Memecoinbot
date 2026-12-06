@@ -73,6 +73,15 @@ class Prefs(ctx: Context) {
 
     fun flag(key: String, def: Boolean) = p.getBoolean(key, def)
     fun setFlag(key: String, v: Boolean) = p.edit().putBoolean(key, v).apply()
+    var tgToken: String
+        get() = p.getString("tg_token", "") ?: ""
+        set(v) = p.edit().putString("tg_token", v.trim()).apply()
+    var tgChat: String
+        get() = p.getString("tg_chat", "") ?: ""
+        set(v) = p.edit().putString("tg_chat", v.trim()).apply()
+    var btDays: Int
+        get() = p.getInt("bt_days", 90)
+        set(v) = p.edit().putInt("bt_days", v).apply()
     var timeframe: String
         get() = p.getString("timeframe", "5m") ?: "5m"
         set(v) = p.edit().putString("timeframe", v).apply()
@@ -96,6 +105,12 @@ class Prefs(ctx: Context) {
             timeframe = timeframe,
             feePct = num("fee", d.feePct),
             htfTrend = flag("htf", d.htfTrend),
+            allCoins = flag("all_coins", d.allCoins),
+            deepScanCount = if (flag("all_coins", d.allCoins)) 40 else d.deepScanCount,
+            riskFilter = flag("risk_filter", d.riskFilter),
+            notifyTrades = flag("n_trades", d.notifyTrades),
+            notifyRisk = flag("n_risk", d.notifyRisk),
+            notifySummary = flag("n_summary", d.notifySummary),
             atrStops = flag("atr_stops", d.atrStops),
             slAtr = num("sl_atr", d.slAtr),
             tpAtr = num("tp_atr", d.tpAtr),

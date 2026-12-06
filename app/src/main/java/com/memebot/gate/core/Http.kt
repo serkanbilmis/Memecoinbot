@@ -17,7 +17,7 @@ class UrlHttp(private val timeoutMs: Int = 15000) : Http {
             c.connectTimeout = timeoutMs
             c.readTimeout = timeoutMs
             c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", "memebot-android/1.0")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) MemeTerminal/1.7")
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             if (body != null) {
                 c.doOutput = true
