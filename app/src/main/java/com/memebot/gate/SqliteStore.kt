@@ -11,13 +11,15 @@ import com.memebot.gate.core.Store
 import com.memebot.gate.core.Ticker
 
 /** Telefon içinde SQLite veritabanı: memebot.db */
-class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), Store {
+class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 3), Store {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE positions (id INTEGER PRIMARY KEY AUTOINCREMENT, live INTEGER, symbol TEXT,
             status TEXT, entry_ts INTEGER, entry_price REAL, amount REAL, cost REAL, peak REAL,
             exit_ts INTEGER, exit_price REAL, pnl REAL, pnl_pct REAL, reason TEXT,
-            sl_pct REAL DEFAULT 0, tp_pct REAL DEFAULT 0, trail_pct REAL DEFAULT 0, trail_act_pct REAL DEFAULT 0)""")
+            sl_pct REAL DEFAULT 0, tp_pct REAL DEFAULT 0, trail_pct REAL DEFAULT 0, trail_act_pct REAL DEFAULT 0,
+            strat TEXT DEFAULT 'scalp', stop_px REAL DEFAULT 0)""")
+        db.execSQL("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
         db.execSQL("""CREATE TABLE tickers (ts INTEGER, exchange TEXT, symbol TEXT, last REAL, bid REAL, ask REAL,
             change_pct REAL, quote_volume REAL)""")
         db.execSQL("CREATE INDEX ix_tickers ON tickers(symbol, ts)")
@@ -29,6 +31,11 @@ class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) for (c in listOf("sl_pct", "tp_pct", "trail_pct", "trail_act_pct"))
             try { db.execSQL("ALTER TABLE positions ADD COLUMN $c REAL DEFAULT 0") } catch (_: Exception) {}
+        if (oldVersion < 3) {
+            try { db.execSQL("ALTER TABLE positions ADD COLUMN strat TEXT DEFAULT 'scalp'") } catch (_: Exception) {}
+            try { db.execSQL("ALTER TABLE positions ADD COLUMN stop_px REAL DEFAULT 0") } catch (_: Exception) {}
+            try { db.execSQL("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)") } catch (_: Exception) {}
+        }
     }
 
     private fun now() = System.currentTimeMillis()
@@ -38,11 +45,12 @@ class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), 
     override fun openPositions(live: Boolean): List<Position> {
         val out = mutableListOf<Position>()
         readableDatabase.rawQuery(
-            "SELECT id, symbol, entry_ts, entry_price, amount, cost, peak, sl_pct, tp_pct, trail_pct, trail_act_pct FROM positions WHERE status='open' AND live=?",
+            "SELECT id, symbol, entry_ts, entry_price, amount, cost, peak, sl_pct, tp_pct, trail_pct, trail_act_pct, strat, stop_px FROM positions WHERE status='open' AND live=?",
             arrayOf(liveInt(live))
         ).use { c ->
             while (c.moveToNext()) out += Position(c.getLong(0), c.getString(1), c.getLong(2), c.getDouble(3),
-                c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7), c.getDouble(8), c.getDouble(9), c.getDouble(10))
+                c.getDouble(4), c.getDouble(5), c.getDouble(6), c.getDouble(7), c.getDouble(8), c.getDouble(9), c.getDouble(10),
+                c.getString(11) ?: "scalp", c.getDouble(12))
         }
         return out
     }
@@ -52,6 +60,7 @@ class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), 
         put("live", if (live) 1 else 0); put("symbol", p.symbol); put("status", "open"); put("entry_ts", p.entryTs)
         put("entry_price", p.entryPrice); put("amount", p.amount); put("cost", p.cost); put("peak", p.peak)
         put("sl_pct", p.slPct); put("tp_pct", p.tpPct); put("trail_pct", p.trailPct); put("trail_act_pct", p.trailActPct)
+        put("strat", p.strat); put("stop_px", p.stopPx)
     })
 
     @Synchronized
@@ -71,12 +80,12 @@ class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), 
     override fun closedTrades(live: Boolean, sinceMs: Long): List<ClosedTrade> {
         val out = mutableListOf<ClosedTrade>()
         readableDatabase.rawQuery(
-            "SELECT symbol, entry_price, exit_price, cost, pnl, pnl_pct, reason, exit_ts FROM positions" +
+            "SELECT symbol, entry_price, exit_price, cost, pnl, pnl_pct, reason, exit_ts, strat FROM positions" +
                 " WHERE status='closed' AND live=? AND exit_ts>=? ORDER BY exit_ts DESC",
             arrayOf(liveInt(live), sinceMs.toString())
         ).use { c ->
             while (c.moveToNext()) out += ClosedTrade(c.getString(0), c.getDouble(1), c.getDouble(2), c.getDouble(3),
-                c.getDouble(4), c.getDouble(5), c.getString(6) ?: "", c.getLong(7))
+                c.getDouble(4), c.getDouble(5), c.getString(6) ?: "", c.getLong(7), c.getString(8) ?: "scalp")
         }
         return out
     }
@@ -111,6 +120,21 @@ class SqliteStore(ctx: Context) : SQLiteOpenHelper(ctx, "memebot.db", null, 2), 
         writableDatabase.insert("signals", null, ContentValues().apply {
             put("ts", now()); put("symbol", symbol); put("score", score); put("price", price); put("reasons", reasons.joinToString("; "))
         })
+    }
+
+    @Synchronized
+    override fun updateStop(id: Long, stop: Double, peak: Double) {
+        writableDatabase.update("positions", ContentValues().apply { put("stop_px", stop); put("peak", peak) }, "id=?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
+    override fun getState(key: String): String? =
+        readableDatabase.rawQuery("SELECT v FROM kv WHERE k=?", arrayOf(key)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    @Synchronized
+    override fun setState(key: String, value: String?) {
+        if (value == null) writableDatabase.delete("kv", "k=?", arrayOf(key))
+        else writableDatabase.execSQL("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", arrayOf<Any>(key, value))
     }
 
     @Synchronized

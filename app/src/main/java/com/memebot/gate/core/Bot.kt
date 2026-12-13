@@ -126,6 +126,8 @@ class Bot(
     val executor = WorkerState("exec", "İCRACI", "İCRA", "En iyi 5 coini alır, oynaklığa göre zarar kes / kâr al uygular", "her işlemin bir gerekçesi var")
 
     private val fee get() = cfg.feePct / 100
+    private fun myPos() = store.openPositions(cfg.live).filter { it.strat == "scalp" }
+    private fun myClosed(since: Long) = store.closedTrades(cfg.live, since).filter { it.strat == "scalp" }
 
     fun init() {
         gate.loadPairs()
@@ -197,7 +199,7 @@ class Bot(
             it.symbol != "BTC" && it.quoteVolume >= cfg.minQuoteVolume && it.bid > 0 && it.ask > 0 &&
                 (it.ask - it.bid) / it.ask * 100 <= cfg.maxSpreadPct
         }.sortedByDescending { it.quoteVolume }.take(cfg.deepScanCount).map { it.symbol }
-        val wl = (watch + store.openPositions(cfg.live).map { it.symbol }).distinct()
+        val wl = (watch + myPos().map { it.symbol }).distinct()
 
         if (now() - lastRefAt > 20_000) {
             lastRefAt = now()
@@ -296,7 +298,7 @@ class Bot(
 
     private fun sendSummary() {
         val st = status()
-        val day = store.closedTrades(cfg.live, dayStart())
+        val day = myClosed(dayStart())
         notify("📊 Özet (${if (cfg.live) "GERÇEK" else "SANAL"})\n" +
             "Bakiye: ${"%.2f".format(cfg.budget + st.realized + st.openPnl)} USDT\n" +
             "Bugün: ${day.size} işlem, ${"%+.2f".format(day.sumOf { it.pnl })} USDT\n" +
@@ -350,7 +352,7 @@ class Bot(
 
     private fun execStep() {
         var tk = tickers
-        val pos = store.openPositions(cfg.live)
+        val pos = myPos()
         if ((pos.isNotEmpty() || pending.isNotEmpty()) && now() - tickersAt > 3000) {
             tk = gate.tickers(); tickers = tk.filterKeys { it in universe || it == "BTC" }; tickersAt = now()
         }
@@ -383,7 +385,7 @@ class Bot(
         val extra = if (cfg.riskFilter) risk.scoreAdd else 0.0
         val picks = candidates.filter { it.passed && it.score >= cfg.minScore + extra && now() - it.ts < 30_000 }.take(cfg.maxPositions)
         for (c in picks) {
-            val held = store.openPositions(cfg.live)
+            val held = myPos()
             if (held.size + pending.size >= cfg.maxPositions) break
             if (held.any { it.symbol == c.symbol } || pending.containsKey(c.symbol)) continue
             val t = tk[c.symbol] ?: continue
@@ -397,11 +399,11 @@ class Bot(
         timeInMillis = now(); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-    fun dailyLossHit() = store.closedTrades(cfg.live, dayStart()).sumOf { it.pnl } <= -cfg.budget * cfg.dailyMaxLossPct / 100
+    fun dailyLossHit() = myClosed(dayStart()).sumOf { it.pnl } <= -cfg.budget * cfg.dailyMaxLossPct / 100
 
     private fun freeUsdt(): Double =
-        if (!cfg.live) cfg.budget + store.closedTrades(false, 0).sumOf { it.pnl } -
-            store.openPositions(false).sumOf { it.cost } - pending.values.sumOf { it.cost }
+        if (!cfg.live) cfg.budget + myClosed(0).sumOf { it.pnl } -
+            myPos().sumOf { it.cost } - pending.values.sumOf { it.cost }
         else gate.balance("USDT")
 
     fun checkExit(p: Position, t: Ticker): String? {
@@ -544,7 +546,7 @@ class Bot(
     }
 
     fun closeAll(reason: String = "bot durduruldu") {
-        val ps = store.openPositions(cfg.live)
+        val ps = myPos()
         if (ps.isEmpty()) return
         val t = try { gate.tickers() } catch (e: Exception) { log("kapatma için fiyat alınamadı: ${e.message}"); return }
         for (p in ps) {
@@ -555,8 +557,8 @@ class Bot(
 
     fun status(): Status {
         val tk = tickers
-        val ps = store.openPositions(cfg.live).map { it to (tk[it.symbol]?.last ?: it.entryPrice) }
-        val closed = store.closedTrades(cfg.live, 0)
+        val ps = myPos().map { it to (tk[it.symbol]?.last ?: it.entryPrice) }
+        val closed = myClosed(0)
         val cands = candidates
         val wins = closed.count { it.pnl > 0 }
         return Status(

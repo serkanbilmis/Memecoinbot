@@ -15,6 +15,7 @@ object BotState {
     @Volatile var running = false
     @Volatile var status: Status? = null
     @Volatile var phase: String = "Durdu"
+    @Volatile var strats: List<com.memebot.gate.core.StratStatus> = emptyList()
     private val logs = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val prices = HashMap<String, ArrayDeque<Double>>()
@@ -88,6 +89,41 @@ class Prefs(ctx: Context) {
 
     fun num(key: String, def: Double): Double = p.getString(key, null)?.let { parseAmount(it) } ?: def
     fun setNum(key: String, v: String) = p.edit().putString(key, v).apply()
+
+    fun str(key: String, def: String) = p.getString(key, null) ?: def
+    fun setStr(key: String, v: String) = p.edit().putString(key, v).apply()
+
+    // ---------- uzun vadeli stratejiler ----------
+    val scalpOn get() = flag("scalp_on", false)
+    val trendOn get() = flag("trend_on", true)
+    val dcaOn get() = flag("dca_on", true)
+    val fundOn get() = flag("fund_on", true)
+
+    fun trendCfg() = com.memebot.gate.core.TrendCfg(
+        budget = num("trend_budget", 1000.0),
+        tf = str("trend_tf", "4h"),
+        coins = str("trend_coins", com.memebot.gate.core.DEFAULT_MAJORS.joinToString(", "))
+            .split(',', ' ', ';').map { it.trim().uppercase(Locale.ENGLISH) }.filter { it.isNotEmpty() }.distinct(),
+        breakout = num("trend_breakout", 20.0).toInt().coerceIn(5, 200),
+        atrMult = num("trend_atr", 3.0).coerceIn(1.0, 10.0),
+        maxPositions = num("trend_max", 4.0).toInt().coerceIn(1, 12),
+        btcFilter = flag("trend_btc", true),
+    )
+
+    fun dcaCfg() = com.memebot.gate.core.DcaCfg(
+        amount = num("dca_amount", 20.0),
+        interval = str("dca_interval", "weekly"),
+        weights = com.memebot.gate.core.parseWeights(str("dca_weights", "BTC:60, ETH:40")),
+        maxTotal = num("dca_max", 1000.0),
+        dipBonus = flag("dca_dip", true),
+    )
+
+    fun fundCfg() = com.memebot.gate.core.FundingCfg(
+        budget = num("fund_budget", 1000.0),
+        maxPairs = num("fund_pairs", 3.0).toInt().coerceIn(1, 10),
+        minApr = num("fund_min_apr", 15.0),
+        exitApr = num("fund_exit_apr", 5.0),
+    )
 
     fun config(): Config {
         val d = Config()

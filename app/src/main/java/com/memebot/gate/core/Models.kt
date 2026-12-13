@@ -28,11 +28,14 @@ data class Position(
     val tpPct: Double = 0.0,        // kâr al %
     val trailPct: Double = 0.0,     // iz süren stop mesafesi %
     val trailActPct: Double = 0.0,  // iz süren stopun devreye girdiği kâr %
+    val strat: String = "scalp",    // scalp / trend / dca / funding
+    var stopPx: Double = 0.0,       // mutlak stop fiyatı (trend)
 )
 
 data class ClosedTrade(
     val symbol: String, val entryPrice: Double, val exitPrice: Double,
     val cost: Double, val pnl: Double, val pnlPct: Double, val reason: String, val exitTs: Long,
+    val strat: String = "scalp",
 )
 
 data class Config(
@@ -98,6 +101,9 @@ interface Store {
     fun saveFlow(exchange: String, symbol: String, flow: Flow)
     fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>)
     fun prune(keepDays: Int)
+    fun updateStop(id: Long, stop: Double, peak: Double)
+    fun getState(key: String): String?
+    fun setState(key: String, value: String?)
 }
 
 /** In-memory kayıt (test ve yedek). */
@@ -116,4 +122,8 @@ class MemoryStore : Store {
     @Synchronized override fun saveFlow(exchange: String, symbol: String, flow: Flow) { flowRows++ }
     @Synchronized override fun saveSignal(symbol: String, score: Double, price: Double, reasons: List<String>) { signals++ }
     @Synchronized override fun prune(keepDays: Int) {}
+    private val kv = HashMap<String, String>()
+    @Synchronized override fun updateStop(id: Long, stop: Double, peak: Double) { open[id]?.second?.let { it.stopPx = stop; it.peak = peak } }
+    @Synchronized override fun getState(key: String) = kv[key]
+    @Synchronized override fun setState(key: String, value: String?) { if (value == null) kv.remove(key) else kv[key] = value }
 }

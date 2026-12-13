@@ -12,6 +12,11 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.memebot.gate.core.Bot
+import com.memebot.gate.core.DcaEngine
+import com.memebot.gate.core.FundingEngine
+import com.memebot.gate.core.Strategy
+import com.memebot.gate.core.StrategyRunner
+import com.memebot.gate.core.TrendEngine
 import com.memebot.gate.core.NotifyQueue
 import com.memebot.gate.core.RiskEngine
 import com.memebot.gate.core.Telegram
@@ -30,6 +35,7 @@ class BotService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var worker: Thread? = null
     private var notifier: NotifyQueue? = null
+    private var runner: StrategyRunner? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,14 +85,25 @@ class BotService : Service() {
             val tg = if (prefs.tgToken.isNotEmpty() && prefs.tgChat.isNotEmpty()) Telegram(http, prefs.tgToken, prefs.tgChat) else null
             val queue = tg?.let { t -> NotifyQueue { t.send(it) } }
             notifier = queue
-            val b = Bot(gate, defaultRefs(http), SqliteStore(this), cfg, BotState::log,
-                riskEngine = RiskEngine(http), notify = { m -> queue?.push(m) })
-            bot = b
-            BotState.log("Mod: ${if (cfg.live) "GERÇEK" else "SANAL"} · bütçe ${cfg.budget} USDT · Gate.io'ya bağlanılıyor...")
+            val store = SqliteStore(this)
+            val notify: (String) -> Unit = { m -> queue?.push(m) }
+            val scalpOn = prefs.scalpOn
+            val b = Bot(gate, defaultRefs(http), store, cfg, BotState::log, riskEngine = RiskEngine(http), notify = notify)
+            if (scalpOn) bot = b
+            val engines = mutableListOf<Strategy>()
+            if (prefs.trendOn) engines += TrendEngine(gate, store, cfg.live, cfg.feePct, BotState::log, notify, prefs.trendCfg())
+            if (prefs.dcaOn) engines += DcaEngine(gate, store, cfg.live, cfg.feePct, BotState::log, notify, prefs.dcaCfg())
+            if (prefs.fundOn) engines += FundingEngine(gate, store, cfg.feePct, BotState::log, notify, prefs.fundCfg())
+            if (!scalpOn && engines.isEmpty()) {
+                BotState.log("Hiçbir strateji açık değil. Stratejiler sekmesinden en az birini açın.")
+                return
+            }
+            BotState.log("Mod: ${if (cfg.live) "GERÇEK" else "SANAL"} · stratejiler: " +
+                (listOfNotNull(if (scalpOn) "kısa vade" else null) + engines.map { it.name }).joinToString(", ") + " · Gate.io'ya bağlanılıyor...")
             BotState.phase = "Bağlanıyor"
             var tries = 0
             while (BotState.running) {
-                try { b.init(); break } catch (e: Exception) {
+                try { if (scalpOn) b.init() else gate.loadPairs(); break } catch (e: Exception) {
                     tries++
                     BotState.phase = "Bağlantı hatası"
                     BotState.log("Gate.io'ya bağlanılamadı (${e.javaClass.simpleName}): ${e.message?.take(120)}")
@@ -97,20 +114,35 @@ class BotService : Service() {
                 }
             }
             if (!BotState.running) return
-            b.start()
-            queue?.push("🤖 Bot başladı · ${if (cfg.live) "GERÇEK" else "SANAL"} · ${cfg.budget} USDT · ${b.universe.size} coin · ${cfg.timeframe} mum")
+            if (scalpOn) b.start()
+            val r = StrategyRunner(engines)
+            runner = r
+            r.start()
+            queue?.push("🤖 Bot başladı · ${if (cfg.live) "GERÇEK" else "SANAL"} · " +
+                (listOfNotNull(if (scalpOn) "kısa vade" else null) + engines.map { it.name }).joinToString(", "))
             BotState.phase = "Çalışıyor"
-            BotState.log("3 işçi başladı: Tarayıcı · Analist · İcracı ✓")
+            BotState.log("Çalışan: " + (listOfNotNull(if (scalpOn) "kısa vade (3 işçi)" else null) + engines.map { it.name }).joinToString(" · ") + " ✓")
             var lastNotif = 0L
             while (BotState.running) {
                 try {
-                    val st = b.status()
-                    BotState.status = st
-                    BotState.record(st)
-                    BotState.phase = if (st.workers.any { !it.ok }) "Bağlantı hatası" else "Çalışıyor"
+                    var bad = false
+                    var txt = ""
+                    if (scalpOn) {
+                        val st = b.status()
+                        BotState.status = st
+                        BotState.record(st)
+                        bad = st.workers.any { !it.ok }
+                        txt = "Kısa vade ${st.open.size} açık · "
+                    }
+                    val ss = r.statuses()
+                    BotState.strats = ss
+                    bad = bad || ss.any { !it.ok }
+                    BotState.phase = if (bad) "Bağlantı hatası" else "Çalışıyor"
                     if (System.currentTimeMillis() - lastNotif > 15_000) {
                         lastNotif = System.currentTimeMillis()
-                        updateNotification("Açık ${st.open.size} | K/Z %+.2f USDT | ${st.passed} aday".format(st.realized + st.openPnl))
+                        val pnl = ss.sumOf { it.realized + it.value - it.invested }
+                        updateNotification(txt + ss.joinToString(" · ") { "${it.name.substringBefore(" ")} ${it.positions.size}" } +
+                            " | K/Z %+.2f USDT".format(pnl))
                     }
                 } catch (e: Exception) {
                     BotState.log("Durum hatası: ${e.message?.take(100)}")
@@ -123,6 +155,7 @@ class BotService : Service() {
             BotState.log("Kritik hata: ${e.javaClass.simpleName}: ${e.message}")
             CrashLog.save(this, e)
         } finally {
+            try { runner?.stop(); runner?.let { BotState.strats = it.statuses() } } catch (_: Throwable) {}
             try {
                 bot?.let {
                     if (closeOnStop) BotState.log("İşçiler durduruluyor, açık pozisyonlar kapatılıyor...")

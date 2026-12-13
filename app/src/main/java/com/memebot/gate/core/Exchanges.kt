@@ -100,6 +100,53 @@ class GateClient(
         return out.values.sortedBy { it.ts }
     }
 
+    // ---------------- USDT vadeli (perpetual) – herkese açık veriler ----------------
+    data class FutContract(
+        val name: String, val base: String, val fundingRate: Double, val intervalSec: Long, val nextApply: Long,
+        val mark: Double, val multiplier: Double, val delisting: Boolean, val takerFee: Double,
+    )
+
+    fun futuresContracts(): List<FutContract> = get("/futures/usdt/contracts").arr().mapNotNull {
+        val o = it.obj(); val name = o["name"].str() ?: return@mapNotNull null
+        if (!name.endsWith("_USDT")) return@mapNotNull null
+        FutContract(name, name.removeSuffix("_USDT"), o["funding_rate"].dbl() ?: 0.0,
+            (o["funding_interval"].dbl() ?: 28800.0).toLong(), ((o["funding_next_apply"].dbl() ?: 0.0) * 1000).toLong(),
+            o["mark_price"].dbl() ?: 0.0, o["quanto_multiplier"].dbl() ?: 0.0, o["in_delisting"] == true,
+            o["taker_fee_rate"].dbl() ?: 0.0005)
+    }
+
+    /** sözleşme -> 24s hacim (USDT) */
+    fun futuresVolumes(): Map<String, Double> = get("/futures/usdt/tickers").arr().mapNotNull {
+        val o = it.obj(); val n = o["contract"].str() ?: return@mapNotNull null
+        n to (o["volume_24h_quote"].dbl() ?: o["volume_24h_settle"].dbl() ?: 0.0)
+    }.toMap()
+
+    /** Funding geçmişi: (zaman ms, oran). En yeni sonda. */
+    fun fundingHistory(contract: String, limit: Int = 100): List<Pair<Long, Double>> =
+        get("/futures/usdt/funding_rate", "contract=${enc(contract)}&limit=$limit").arr().mapNotNull {
+            val o = it.obj(); val t = o["t"].dbl() ?: return@mapNotNull null
+            (t.toLong() * 1000) to (o["r"].dbl() ?: return@mapNotNull null)
+        }.sortedBy { it.first }
+
+    /** Son [days] günün funding geçmişi (sayfalı). */
+    fun fundingHistoryDays(contract: String, days: Double): List<Pair<Long, Double>> {
+        val start = System.currentTimeMillis() / 1000 - (days * 86400).toLong()
+        val out = HashMap<Long, Double>()
+        var to = System.currentTimeMillis() / 1000
+        repeat(10) {
+            val page = try {
+                get("/futures/usdt/funding_rate", "contract=${enc(contract)}&from=$start&to=$to&limit=1000").arr()
+            } catch (e: Exception) { if (out.isEmpty()) throw e else return@repeat }
+            val rows = page.mapNotNull { r -> val o = r.obj(); val t = o["t"].dbl()?.toLong() ?: return@mapNotNull null; t to (o["r"].dbl() ?: 0.0) }
+            if (rows.isEmpty()) return out.entries.sortedBy { it.key }.map { (it.key * 1000) to it.value }
+            rows.forEach { (t, r) -> out[t] = r }
+            val oldest = rows.minOf { it.first }
+            if (oldest <= start || rows.size < 1000) return out.entries.sortedBy { it.key }.map { (it.key * 1000) to it.value }
+            to = oldest - 1
+        }
+        return out.entries.sortedBy { it.key }.map { (it.key * 1000) to it.value }
+    }
+
     fun flow(base: String, windowMs: Long = 120_000): Flow {
         val cutoff = System.currentTimeMillis() - windowMs
         var b = 0.0; var s = 0.0

@@ -87,8 +87,9 @@ class MainActivity : Activity() {
     private val navIcons = mutableListOf<ImageView>()
     private val navLabels = mutableListOf<TextView>()
     private var page = 0
-    private val titles = listOf("Canlı", "Terminal", "İşlemler", "Tarayıcı", "Ayarlar", "Kayıtlar")
+    private val titles = listOf("Canlı", "Terminal", "İşlemler", "Stratejiler", "Ayarlar", "Kayıtlar", "Tarayıcı")
     private lateinit var live: LivePage
+    private lateinit var strategies: StrategiesPage
 
     // terminal
     private lateinit var modeTag: TextView
@@ -246,14 +247,15 @@ class MainActivity : Activity() {
 
         val content = FrameLayout(this)
         live = LivePage(this, prefs) { showPage(1) }
-        listOf(live.build(), buildTerminal(), buildHistory(), buildScanner(), buildSettings(), buildLogs()).forEach {
+        strategies = StrategiesPage(this, prefs)
+        listOf(live.build(), buildTerminal(), buildHistory(), strategies.build(), buildSettings(), buildLogs(), buildScanner()).forEach {
             pages += it; content.addView(it, FrameLayout.LayoutParams(M, M))
         }
         root.addView(content, LinearLayout.LayoutParams(M, 0, 1f))
 
         root.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(M, dp(1)))
         val nav = hbox().apply { setBackgroundColor(C.card); setPadding(0, dp(8), 0, dp(10)) }
-        val icons = listOf(R.drawable.ic_nav_live, R.drawable.ic_nav_home, R.drawable.ic_nav_trades, R.drawable.ic_nav_scan, R.drawable.ic_nav_settings)
+        val icons = listOf(R.drawable.ic_nav_live, R.drawable.ic_nav_home, R.drawable.ic_nav_trades, R.drawable.ic_nav_strat, R.drawable.ic_nav_settings)
         icons.forEachIndexed { i, ic ->
             val item = vbox().apply { gravity = Gravity.CENTER; isClickable = true; setOnClickListener { showPage(i) } }
             val iv = ImageView(this).apply { setImageResource(ic) }
@@ -317,7 +319,7 @@ class MainActivity : Activity() {
         head.addView(playBtn, LinearLayout.LayoutParams(dp(68), dp(68)))
         val ht = vbox().apply { setPadding(dp(14), 0, 0, 0) }
         val tr = hbox()
-        tr.addView(text("Meme Terminal", 22f, C.text, true)); tr.addView(spacer(8, 1)); tr.addView(tag("v1.3", C.amber))
+        tr.addView(text("Meme Terminal", 22f, C.text, true)); tr.addView(spacer(8, 1)); tr.addView(tag("v2.0", C.amber))
         ht.addView(tr)
         statusLine = mono("○ durdu", 13f, C.sub, true).apply { setPadding(0, dp(6), 0, dp(6)) }
         ht.addView(statusLine)
@@ -440,6 +442,9 @@ class MainActivity : Activity() {
         label(body, "GÜNLÜK", "her karar kayıtlı")
         feed = card(10)
         body.addView(feed)
+        body.addView(mono("tarayıcı (kısa vade adayları) →", 12f, C.cyan, true).apply {
+            isClickable = true; gravity = Gravity.END; setPadding(dp(4), dp(12), dp(4), dp(4)); setOnClickListener { showPage(6) }
+        }, lp())
         body.addView(mono("tüm kayıtlar →", 12f, C.cyan, true).apply {
             isClickable = true; gravity = Gravity.END; setPadding(dp(4), dp(12), dp(4), dp(4)); setOnClickListener { showPage(5) }
         }, lp())
@@ -1349,7 +1354,8 @@ class MainActivity : Activity() {
         renderRisk(st?.risk, running)
 
         if (page == 2) renderHistory(trades)
-        if (page == 3) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)
+        if (page == 3) strategies.refresh()
+        if (page == 6) renderScanner(st?.candidates.orEmpty(), cfg.minScore, st?.universe ?: 0, st?.scanned ?: 0)
         if (page == 5) logView.text = BotState.logText().ifEmpty { "Henüz kayıt yok. Botu başlatın." }
     }
 }
