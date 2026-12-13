@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meme Terminal · Web</title>
+<meta name="description" content="Gate.io canlı piyasa akışı, trend takibi, funding arbitrajı ve DCA stratejilerini sanal parayla tarayıcıda deneyen terminal.">
+<style>
+:root{--bg:#07090d;--card:#0f131a;--card2:#151a24;--line:#1e2532;--ink:#e6edf3;--sub:#8b95a5;--faint:#5b6575;--green:#22c55e;--red:#ef4444;--amber:#f59e0b;--cyan:#22d3ee;--purple:#a78bfa;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.mono,td,th,.tag,.num{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--card2);color:var(--ink);padding:10px 14px;min-height:44px}
+button.pri{background:var(--cyan);color:#000;border:0;font-weight:600}
+button.amb{background:var(--amber);color:#000;border:0;font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+input,select{font:16px ui-monospace,Menlo,monospace;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px;width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:14px 16px 6px;max-width:1100px;margin:auto}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:26px;line-height:1.1;margin:0;flex:1}
+.tag{font-size:11px;font-weight:700;padding:3px 8px;border-radius:7px;border:1px solid;white-space:nowrap}
+.pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;max-width:1100px;margin:auto}
+nav button{flex:1;border:0;border-radius:0;background:none;color:var(--faint);font-weight:600;border-bottom:2px solid transparent}
+nav button[aria-selected=true]{color:var(--cyan);border-bottom-color:var(--cyan)}
+main{max-width:1100px;margin:auto;padding:12px 14px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.lbl{font:600 11px ui-monospace,Menlo,monospace;color:var(--sub);margin:16px 2px 8px;display:flex;justify-content:space-between;gap:8px}
+.sub{color:var(--sub);font-size:13px}.faint{color:var(--faint);font-size:12px}
+.g{color:var(--green)}.r{color:var(--red)}.a{color:var(--amber)}.c{color:var(--cyan)}.p{color:var(--purple)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{color:var(--faint);font-size:10.5px;text-align:left;font-weight:600;padding:4px 6px}
+td{padding:6px;border-top:1px solid var(--line);white-space:nowrap}
+th.n,td.n{text-align:right}
+.scroll{overflow-x:auto}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;background:var(--card2);border-radius:10px;padding:10px;margin-top:10px}
+.stats b{display:block;font:700 14px ui-monospace,Menlo,monospace}.stats span{font-size:10px;color:var(--faint)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.row label{font:600 10.5px ui-monospace,Menlo,monospace;color:var(--sub);display:grid;gap:4px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.flash-up{background:#22c55e33}.flash-dn{background:#ef444433}
+.bar{display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--card2);margin:8px 0}
+.bar i{display:block;height:100%}
+.res{margin-top:10px;padding:10px;border-radius:10px;background:var(--card2);font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.hidden{display:none}
+.grid2{display:grid;gap:12px}
+@media(min-width:900px){.grid2{grid-template-columns:1fr 1fr}}
+</style>
+<header>
+  <div class="top"><h1>Meme Terminal <span class="faint">web</span></h1><span class="tag g" style="border-color:#22c55e88">SANAL</span></div>
+  <div class="pills"><span id="pSpot" class="tag a">spot: bağlanıyor</span><span id="pFut" class="tag a">vadeli: bağlanıyor</span><span id="pRest" class="tag faint">geçmiş veri: -</span></div>
+  <p class="faint" style="margin:8px 0 0">Gate.io canlı verisiyle çalışır; işlemler sanal paradır, hesabınıza dokunmaz. Sayfa açık kaldıkça stratejiler çalışır, durum bu tarayıcıda saklanır.</p>
+</header>
+<nav role="tablist"><button role="tab" data-t="live" aria-selected="true">Canlı</button><button role="tab" data-t="strat" aria-selected="false">Stratejiler</button><button role="tab" data-t="test" aria-selected="false">Testler</button></nav>
+<main>
+<section id="live">
+  <div class="card"><div class="mono sub" id="press">alış/satış baskısı ölçülüyor…</div><div class="bar"><i id="pb" class="g" style="width:50%;background:var(--green)"></i><i id="ps" style="width:50%;background:var(--red)"></i></div><div class="faint" id="tpm">-</div></div>
+  <div class="grid2">
+    <div><div class="lbl"><span>COİNLER · dokun: filtre</span><span id="flt" class="c"></span></div><div class="card scroll"><table><thead><tr><th>COİN</th><th class="n">FİYAT</th><th class="n">24S</th><th class="n">60SN ALIŞ</th></tr></thead><tbody id="coins"></tbody></table></div></div>
+    <div><div class="lbl"><span>CANLI İŞLEMLER</span><span class="faint">🐋 ≥ 2.000 USDT</span></div><div class="card scroll"><table><thead><tr><th>SAAT</th><th>COİN</th><th>YÖN</th><th class="n">FİYAT</th><th class="n">TUTAR</th></tr></thead><tbody id="tape"></tbody></table></div></div>
+  </div>
+</section>
+
+<section id="strat" class="hidden">
+  <div class="card"><div class="stats" style="margin:0"><div><b id="tVal">-</b><span>toplam değer</span></div><div><b id="tPnl">-</b><span>toplam k/z</span></div><div><b id="tInv">-</b><span>pozisyonda</span></div><div><b id="tCnt">-</b><span>kapanan işlem</span></div></div>
+  <div class="btns"><button id="reset">Sanal portföyü sıfırla</button></div></div>
+
+  <div class="lbl"><span class="g">■ TREND TAKİBİ</span><span id="trSt" class="faint">-</span></div>
+  <div class="card">
+    <p class="sub" style="margin:0">Büyük coinlerde son N mumun zirvesi kırılınca ve EMA50 &gt; EMA200 iken alır; ATR'ye göre iz süren stopla trend bitene kadar tutar. BTC 200 mumluk ortalamanın altındaysa yeni alım yok.</p>
+    <div class="stats" id="trStats"></div>
+    <div class="row"><label>bütçe (usdt)<input id="tr_budget" inputmode="decimal"></label><label>mum<select id="tr_tf"><option value="4h">4 saat</option><option value="1d">1 gün</option></select></label><label>kırılım N<input id="tr_n" inputmode="numeric"></label><label>stop × ATR<input id="tr_atr" inputmode="decimal"></label><label>maks. pozisyon<input id="tr_max" inputmode="numeric"></label></div>
+    <div class="row"><label style="grid-column:1/-1">coinler<input id="tr_coins"></label></div>
+    <div class="lbl"><span>POZİSYONLAR</span></div><div class="scroll"><table><thead><tr><th>COİN</th><th class="n">GİRİŞ</th><th class="n">FİYAT</th><th class="n">STOP</th><th class="n">K/Z</th></tr></thead><tbody id="trPos"></tbody></table></div>
+    <div class="lbl"><span>SİNYALLER</span><span id="trUpd" class="faint"></span></div><div class="scroll"><table><thead><tr><th>COİN</th><th>TREND</th><th class="n">KIRILIMA</th><th class="n">FİYAT</th></tr></thead><tbody id="trSig"></tbody></table></div>
+  </div>
+
+  <div class="lbl"><span class="p">■ FUNDING ARBİTRAJI</span><span id="fuSt" class="faint">-</span></div>
+  <div class="card">
+    <p class="sub" style="margin:0">Spotta alır, vadelide aynı miktarda açığa satar; fiyat etkisi birbirini götürür, funding ücreti toplanır. Funding kazancı anlık orandan tahmini hesaplanır; eksiye dönebilir.</p>
+    <div class="stats" id="fuStats"></div>
+    <div class="row"><label>bütçe (usdt)<input id="fu_budget" inputmode="decimal"></label><label>maks. coin<input id="fu_max" inputmode="numeric"></label><label>giriş yıllık %<input id="fu_min" inputmode="decimal"></label><label>çıkış yıllık %<input id="fu_exit" inputmode="decimal"></label></div>
+    <div class="lbl"><span>HEDGE POZİSYONLARI</span></div><div class="scroll"><table><thead><tr><th>COİN</th><th class="n">TUTAR</th><th class="n">FUNDING</th><th class="n">YILLIK</th><th class="n">K/Z</th></tr></thead><tbody id="fuPos"></tbody></table></div>
+    <div class="lbl"><span>EN YÜKSEK FUNDING (canlı)</span></div><div class="scroll"><table><thead><tr><th>SÖZLEŞME</th><th class="n">ORAN</th><th class="n">YILLIK</th><th class="n">24S HACİM</th></tr></thead><tbody id="fuTop"></tbody></table></div>
+  </div>
+
+  <div class="lbl"><span class="c">■ DÜZENLİ ALIM (DCA)</span><span id="dcSt" class="faint">-</span></div>
+  <div class="card">
+    <p class="sub" style="margin:0">Belirli aralıkla sabit tutarda alır, satmaz. Fiyat 30 günlük ortalamanın %10 altındaysa 1,5 kat alır. Sayfa açıkken alım zamanı gelince otomatik alır.</p>
+    <div class="stats" id="dcStats"></div>
+    <div class="row"><label>her alım (usdt)<input id="dc_amt" inputmode="decimal"></label><label>sıklık<select id="dc_int"><option value="daily">her gün</option><option value="weekly">haftalık</option><option value="monthly">aylık</option></select></label><label>toplam limit<input id="dc_max" inputmode="decimal"></label><label>coinler:ağırlık<input id="dc_w"></label></div>
+    <div class="btns"><button id="dcNow">Şimdi al</button></div>
+    <div class="lbl"><span>BİRİKİM</span></div><div class="scroll"><table><thead><tr><th>COİN</th><th class="n">MİKTAR</th><th class="n">ORT. MALİYET</th><th class="n">DEĞER</th><th class="n">K/Z</th></tr></thead><tbody id="dcPos"></tbody></table></div>
+  </div>
+  <div class="lbl"><span>OLAYLAR</span></div><div class="card mono" id="log" style="font-size:12px;max-height:280px;overflow:auto"></div>
+</section>
+
+<section id="test" class="hidden">
+  <p class="sub">Testler gerçek geçmiş veriyi indirir (önce Gate.io, erişilemezse Binance). Ayarlar Stratejiler sekmesinden alınır. Komisyon: <input id="fee" inputmode="decimal" style="width:90px;display:inline-block"> % (tek yön)</p>
+  <div class="card"><b class="g">Trend takibi · ileriye dönük test (2 yıl)</b><p class="faint">İlk 2/3'te en iyi ayar seçilir, son 1/3'te — hiç görülmemiş veride — denenir ve BTC tutmakla karşılaştırılır.</p><button class="amb" id="btTrend">Testi çalıştır</button><div class="res hidden" id="rTrend"></div></div>
+  <div class="card"><b class="p">Funding arbitrajı · 90 günlük geçmiş</b><p class="faint">En hacimli 25 vadeli sözleşmenin gerçek funding geçmişiyle; komisyon ve coin değişim maliyeti dahil.</p><button class="amb" id="btFund">Testi çalıştır</button><div class="res hidden" id="rFund"></div></div>
+  <div class="card"><b class="c">DCA · 1 yıllık simülasyon</b><p class="faint">Aynı parayı başta tek seferde yatırmakla karşılaştırılır.</p><button class="amb" id="btDca">Testi çalıştır</button><div class="res hidden" id="rDca"></div></div>
+  <p class="faint">Yatırım tavsiyesi değildir. Geçmişte iyi çalışan bir ayar gelecekte de çalışacak demek değildir.</p>
+</section>
+</main>
+<script>
+// Meme Terminal web — strateji çekirdeği (DOM'suz, node ile test edilebilir)
+const Core = (() => {
+  const ema = (a, n) => { const k = 2 / (n + 1), o = []; a.forEach((x, i) => o.push(i ? x * k + o[i - 1] * (1 - k) : x)); return o; };
+  const atr = (c, n = 14) => {
+    const o = []; let a = 0;
+    c.forEach((k, i) => {
+      const tr = i ? Math.max(k.h - k.l, Math.abs(k.h - c[i - 1].c), Math.abs(k.l - c[i - 1].c)) : k.h - k.l;
+      a = i < n ? (a * i + tr) / (i + 1) : (a * (n - 1) + tr) / n; o.push(a);
+    });
+    return o;
+  };
+  const tfMs = tf => ({ '1d': 864e5, '4h': 144e5, '1h': 36e5, '15m': 9e5 }[tf] || 144e5);
+
+  // ---------------- Trend takibi ----------------
+  function ind(c, b) {
+    const close = c.map(k => k.c);
+    const prevHigh = c.map((_, i) => { if (i < b) return Infinity; let m = -Infinity; for (let j = i - b; j < i; j++) m = Math.max(m, c[j].h); return m; });
+    const o = { close, e50: ema(close, 50), e200: ema(close, 200), atr: atr(c), prevHigh };
+    o.signal = i => i >= 200 && close[i] > prevHigh[i] && close[i] > o.e50[i] && o.e50[i] > o.e200[i];
+    o.up = i => i >= 200 && o.e50[i] > o.e200[i];
+    return o;
+  }
+
+  function btcOkMap(btc, on) {
+    const e = ema(btc.map(k => k.c), 200), m = new Map();
+    btc.forEach((k, i) => m.set(k.t, !on || i < 200 || k.c > e[i]));
+    return t => m.get(t) !== false;
+  }
+
+  function trendSim(c, I, ok, mult, from, to, fee) {
+    const slip = 0.0007, out = [];
+    let i = Math.max(from, 200);
+    while (i < to - 1) {
+      if (!I.signal(i) || !ok(c[i].t)) { i++; continue; }
+      const entry = c[i + 1].o * (1 + slip);
+      let stop = entry - mult * I.atr[i], hi = entry, j = i + 1, exit = c[to - 1].c;
+      for (; j < to; j++) {
+        const k = c[j];
+        if (k.l <= stop) { exit = Math.min(stop, k.o) * (1 - slip); break; }
+        hi = Math.max(hi, k.c); stop = Math.max(stop, hi - mult * I.atr[j]);
+      }
+      out.push({ t: c[Math.min(j, to - 1)].t, pct: (exit * (1 - fee) / (entry * (1 + fee)) - 1) * 100 });
+      i = j + 1;
+    }
+    return out;
+  }
+
+  function summarize(b, m, trs, slots, days) {
+    const s = [...trs].sort((a, b) => a.t - b.t);
+    let eq = 0, pk = 0, dd = 0;
+    for (const t of s) { eq += t.pct / slots; pk = Math.max(pk, eq); dd = Math.min(dd, eq - pk); }
+    const w = trs.filter(t => t.pct > 0), l = trs.filter(t => t.pct <= 0);
+    const avg = a => a.length ? a.reduce((x, y) => x + y.pct, 0) / a.length : 0;
+    return { breakout: b, atrMult: m, trades: trs.length, wins: w.length, total: trs.reduce((x, y) => x + y.pct, 0) / slots,
+      dd, avgWin: avg(w), avgLoss: avg(l), days, winRate: trs.length ? w.length * 100 / trs.length : 0 };
+  }
+
+  /** İleriye dönük test: ilk 2/3'te en iyi ayar seçilir, son 1/3'te (görülmemiş veri) denenir. */
+  function trendTest(data, btc, cfg, feePct, progress = () => {}) {
+    const fee = feePct / 100, ok = btcOkMap(btc, cfg.btcFilter);
+    const ts = Object.values(data).flatMap(c => c.map(k => k.t));
+    const start = Math.min(...ts), end = Math.max(...ts), split = start + (end - start) * 2 / 3;
+    const days = (a, b) => (b - a) / 864e5;
+    const runOn = (b, m, oos) => {
+      const trs = [];
+      for (const c of Object.values(data)) {
+        if (c.length < 260) continue;
+        const I = ind(c, b);
+        let si = c.findIndex(k => k.t >= split); if (si < 0) si = c.length;
+        trs.push(...(oos ? trendSim(c, I, ok, m, si, c.length, fee) : trendSim(c, I, ok, m, 0, si, fee)));
+      }
+      return summarize(b, m, trs, cfg.maxPositions, oos ? days(split, end) : days(start, split));
+    };
+    const grid = []; const B = [20, 55], A = [2.5, 3, 3.5]; let n = 0;
+    for (const b of B) for (const m of A) { progress(`ayar deneniyor ${++n}/${B.length * A.length}`); grid.push(runOn(b, m, false)); }
+    const best = grid.filter(g => g.trades >= 5).sort((x, y) => y.total - x.total)[0] || [...grid].sort((x, y) => y.total - x.total)[0];
+    const oos = runOn(best.breakout, best.atrMult, true), def = runOn(cfg.breakout, cfg.atrMult, true);
+    const bs = btc.find(k => k.t >= split), be = btc[btc.length - 1];
+    return { inS: best, oos, def, btcHold: bs && be ? (be.c / bs.c - 1) * 100 : 0, grid, coins: Object.keys(data).length };
+  }
+
+  // ---------------- DCA ----------------
+  function dcaTest(daily, cfg, feePct) {
+    const fee = feePct / 100, step = { daily: 1, weekly: 7, monthly: 30 }[cfg.interval] || 7;
+    const W = Object.entries(cfg.weights).filter(([s]) => daily[s]);
+    const wsum = W.reduce((a, [, w]) => a + w, 0);
+    const maps = {}; for (const s in daily) maps[s] = new Map(daily[s].map(k => [Math.floor(k.t / 864e5), k]));
+    const days = [...new Set(Object.values(daily).flatMap(c => c.map(k => Math.floor(k.t / 864e5))))].sort((a, b) => a - b);
+    if (days.length < 40 || !wsum) return null;
+    const qty = {}, spent = {}; let inv = 0, buys = 0, worst = 0;
+    for (let i = 30; i < days.length; i += step) {
+      const d = days[i];
+      if (inv + cfg.amount <= cfg.maxTotal + 0.01) {
+        for (const [s, w] of W) {
+          const k = maps[s].get(d); if (!k) continue;
+          let mult = 1;
+          if (cfg.dip) { const p = []; for (let x = d - 30; x < d; x++) { const q = maps[s].get(x); if (q) p.push(q.c); }
+            if (p.length > 20 && k.c < p.reduce((a, b) => a + b) / p.length * 0.9) mult = 1.5; }
+          const u = cfg.amount * w / wsum * mult;
+          qty[s] = (qty[s] || 0) + u * (1 - fee) / (k.c * 1.001); spent[s] = (spent[s] || 0) + u; inv += u;
+        }
+        buys++;
+      }
+      const v = Object.entries(qty).reduce((a, [s, q]) => a + q * (maps[s].get(d)?.c || 0), 0);
+      if (inv > 0) worst = Math.min(worst, (v / inv - 1) * 100);
+    }
+    const last = s => daily[s][daily[s].length - 1].c;
+    const value = Object.entries(qty).reduce((a, [s, q]) => a + q * last(s), 0);
+    const d0 = days[30];
+    const lump = W.reduce((a, [s, w]) => { const k = maps[s].get(d0); return k ? a + inv * w / wsum * (1 - fee) / (k.c * 1.001) * last(s) : a; }, 0);
+    return { days: days[days.length - 1] - d0, inv, value, pnl: inv ? (value / inv - 1) * 100 : 0, buys,
+      lumpPct: inv ? (lump / inv - 1) * 100 : 0, worst,
+      per: Object.keys(qty).map(s => ({ s, spent: spent[s], value: qty[s] * last(s) })) };
+  }
+
+  // ---------------- Funding arbitrajı ----------------
+  /** hist: coin -> [[ms, oran]]. Günlük: son 7 gün ortalamasına göre en iyi coinler tutulur, gerçek funding kazanılır. */
+  function fundingTest(hist, cfg, spotFee, futFee = 0.05) {
+    const day = 864e5, daily = {};
+    for (const s in hist) { const m = new Map(); for (const [t, r] of hist[s]) { const d = Math.floor(t / day); m.set(d, (m.get(d) || 0) + r); } daily[s] = m; }
+    const days = [...new Set(Object.values(daily).flatMap(m => [...m.keys()]))].sort((a, b) => a - b);
+    if (days.length < 10) return null;
+    const leg = (spotFee + futFee + 0.1) / 100, share = 1 / cfg.maxPairs / 2;
+    let held = new Set(), ret = 0, cost = 0, sw = 0, neg = 0; const cnt = {};
+    for (let i = 7; i < days.length; i++) {
+      const d = days[i];
+      const avg = s => { const w = []; for (let x = d - 7; x < d; x++) if (daily[s].has(x)) w.push(daily[s].get(x)); return w.length < 5 ? -1 : w.reduce((a, b) => a + b) / w.length * 365 * 100; };
+      const keep = new Set([...held].filter(s => avg(s) >= cfg.exitApr));
+      for (const [s, a] of Object.keys(daily).map(s => [s, avg(s)]).sort((x, y) => y[1] - x[1])) { if (keep.size >= cfg.maxPairs) break; if (a >= cfg.minApr) keep.add(s); }
+      const ch = [...keep].filter(s => !held.has(s)).length + [...held].filter(s => !keep.has(s)).length;
+      sw += ch; cost += ch * 2 * leg * share; held = keep;
+      let dr = 0; for (const s of held) { dr += (daily[s].get(d) || 0) * share; cnt[s] = (cnt[s] || 0) + 1; }
+      if (dr < 0) neg++; ret += dr;
+    }
+    cost += held.size * 2 * leg * share;
+    const span = days.length - 7, total = (ret - cost) * 100;
+    return { days: span, total, apr: total / span * 365, switches: sw, cost: cost * 100, neg,
+      top: Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 6), coins: Object.keys(hist).length };
+  }
+
+  const apr = (rate, intervalH = 8) => rate * (365 * 24 / intervalH) * 100;
+
+  return { ema, atr, tfMs, ind, btcOkMap, trendTest, dcaTest, fundingTest, apr };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MEMES = ['DOGE', 'SHIB', 'PEPE', 'FLOKI', 'BONK', 'WIF', 'BOME', 'BRETT', 'POPCAT', 'MOG', 'NEIRO', 'TURBO', 'PNUT', 'MEW', 'TRUMP', 'PENGU', 'FARTCOIN', 'SPX', 'PEOPLE', 'MEME'];
+const MAJORS = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'SUI', 'TON'];
+const FUT_FALLBACK = [...new Set([...MAJORS, ...MEMES, 'LTC', 'DOT', 'NEAR', 'APT', 'ARB', 'OP', 'INJ', 'TIA', 'SEI', 'WLD', 'ENA', 'ORDI'])];
+const KEY = 'mt_web_v1', H8 = 8 * 3600e3;
+const DEF = { fee: 0.2, trend: { budget: 1000, tf: '4h', n: 20, atr: 3, max: 4, coins: MAJORS.join(', ') },
+  fund: { budget: 1000, max: 3, min: 15, exit: 5 }, dca: { amt: 20, int: 'weekly', max: 1000, w: 'BTC:60, ETH:40' } };
+const fresh = () => ({ cfg: JSON.parse(JSON.stringify(DEF)), trend: { pos: [], closed: [], bars: {} }, fund: { pos: [], closed: [] }, dca: { buys: [], last: 0 }, log: [] });
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
+if (!S || !S.cfg) S = fresh();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+// ---------- biçimler ----------
+const num = (v, d) => { let t = String(v ?? '').trim().replace(/\s/g, ''); if (!t) return d;
+  if (t.includes('.') && t.includes(',')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (t.includes(',')) t = /^[1-9]\d{0,2}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = parseFloat(t); return isFinite(n) ? n : d; };
+const loc = (x, d = 2) => x.toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const px = x => !isFinite(x) || !x ? '-' : x >= 1000 ? loc(x, 2) : x >= 1 ? x.toFixed(4) : x.toPrecision(5);
+const usd = x => (x < 0 ? '−' : '') + '$' + loc(Math.abs(x));
+const sgn = x => (x >= 0 ? '+' : '−') + '$' + loc(Math.abs(x));
+const pct = x => (x >= 0 ? '+' : '') + loc(x) + '%';
+const kfmt = x => x >= 1e6 ? '$' + (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? '$' + (x / 1e3).toFixed(1) + 'k' : '$' + x.toFixed(x >= 10 ? 0 : 2);
+const hms = t => new Date(t).toLocaleTimeString('tr-TR', { hour12: false });
+const dt = t => new Date(t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const cls = x => x >= 0 ? 'g' : 'r';
+const fee = () => num(S.cfg.fee, 0.2) / 100;
+const coinsOf = s => [...new Set(String(s).split(/[\s,;]+/).map(x => x.trim().toUpperCase().replace(/_USDT$/, '')).filter(Boolean))];
+const weights = s => { const o = {}; String(s).split(/[,;\n]+/).forEach(p => { const [k, w] = p.trim().split(/[:=\s]+/); if (k) { const n = num((w || '1').replace('%', ''), 1); if (n > 0) o[k.toUpperCase()] = n; } }); return o; };
+
+function log(m, c = '') { S.log.unshift({ t: Date.now(), m, c }); S.log.length = Math.min(S.log.length, 120); save(); renderLog(); }
+function renderLog() { $('log').innerHTML = S.log.length ? S.log.map(e => `<div class="${e.c}">${dt(e.t)} · ${esc(e.m)}</div>`).join('') : '<span class="faint">henüz olay yok</span>'; }
+
+// ---------- sekmeler ----------
+let tab = 'live';
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+  tab = b.dataset.t;
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-selected', x === b));
+  ['live', 'strat', 'test'].forEach(id => $(id).classList.toggle('hidden', id !== tab));
+  if (tab === 'strat') renderStrat();
+}));
+
+// ---------- ayar alanları ----------
+const binds = [['tr_budget', 'trend', 'budget'], ['tr_tf', 'trend', 'tf'], ['tr_n', 'trend', 'n'], ['tr_atr', 'trend', 'atr'], ['tr_max', 'trend', 'max'], ['tr_coins', 'trend', 'coins'],
+  ['fu_budget', 'fund', 'budget'], ['fu_max', 'fund', 'max'], ['fu_min', 'fund', 'min'], ['fu_exit', 'fund', 'exit'],
+  ['dc_amt', 'dca', 'amt'], ['dc_int', 'dca', 'int'], ['dc_max', 'dca', 'max'], ['dc_w', 'dca', 'w']];
+for (const [id, g, k] of binds) { $(id).value = S.cfg[g][k]; $(id).addEventListener('change', () => { S.cfg[g][k] = $(id).value; save(); if (k === 'coins' || k === 'w') resubscribe(); if (g === 'trend') trendRefresh(); }); }
+$('fee').value = S.cfg.fee; $('fee').addEventListener('change', () => { S.cfg.fee = $('fee').value; save(); });
+const TC = () => ({ budget: num(S.cfg.trend.budget, 1000), tf: S.cfg.trend.tf, n: Math.max(5, num(S.cfg.trend.n, 20) | 0), atr: num(S.cfg.trend.atr, 3), max: Math.max(1, num(S.cfg.trend.max, 4) | 0), coins: coinsOf(S.cfg.trend.coins) });
+const FC = () => ({ budget: num(S.cfg.fund.budget, 1000), max: Math.max(1, num(S.cfg.fund.max, 3) | 0), min: num(S.cfg.fund.min, 15), exit: num(S.cfg.fund.exit, 5) });
+const DC = () => ({ amt: num(S.cfg.dca.amt, 20), int: S.cfg.dca.int, max: num(S.cfg.dca.max, 1000), w: weights(S.cfg.dca.w) });
+
+// ---------- geçmiş veri (Gate.io, olmazsa Binance) ----------
+let gateRest = null;
+async function getJ(url, ms = 12000) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms);
+  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { http: true }); return await r.json(); }
+  finally { clearTimeout(tm); }
+}
+const setRest = s => { $('pRest').textContent = 'geçmiş veri: ' + s; $('pRest').className = 'tag ' + (s.startsWith('Gate') ? 'g' : s.startsWith('Binance') ? 'a' : 'r'); };
+async function src(gate, bin) {
+  if (gateRest !== false) {
+    try { const v = await gate(); gateRest = true; setRest('Gate.io'); return v; }
+    catch (e) { if (!e.http) gateRest = false; else if (!bin) throw e; }
+  }
+  if (!bin) throw new Error('Gate.io geçmiş verisine bu tarayıcıdan ulaşılamıyor');
+  const v = await bin(); setRest('Binance (yedek)'); return v;
+}
+const GA = 'https://api.gateio.ws/api/v4', BN = 'https://data-api.binance.vision/api/v3';
+const gk = x => ({ t: +x[0] * 1000, o: +x[5], h: +x[3], l: +x[4], c: +x[2], v: +x[1] });
+const bk = x => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[7] });
+const closedOnly = (c, tf) => c.length && c[c.length - 1].t + Core.tfMs(tf) > Date.now() ? c.slice(0, -1) : c;
+const candles = (s, tf, n = 300) => src(
+  async () => (await getJ(`${GA}/spot/candlesticks?currency_pair=${s}_USDT&interval=${tf}&limit=${n}`)).map(gk).sort((a, b) => a.t - b.t),
+  async () => (await getJ(`${BN}/klines?symbol=${s}USDT&interval=${tf}&limit=${Math.min(n, 1000)}`)).map(bk));
+async function history(s, tf, days) {
+  const step = Core.tfMs(tf), end = Date.now(), start = end - days * 864e5, m = new Map();
+  const done = () => [...m.values()].filter(k => k.t >= start).sort((a, b) => a.t - b.t);
+  return src(async () => {
+    let to = Math.floor(end / 1000); const st = Math.floor(start / 1000);
+    for (let i = 0; i < 15 && to > st; i++) {
+      const from = Math.max(st, to - step / 1000 * 999);
+      const a = await getJ(`${GA}/spot/candlesticks?currency_pair=${s}_USDT&interval=${tf}&from=${from}&to=${to}`);
+      if (!a.length) break; a.forEach(x => { const k = gk(x); m.set(k.t, k); }); to = from - step / 1000;
+    }
+    return done();
+  }, async () => {
+    let e = end;
+    for (let i = 0; i < 15; i++) {
+      const a = await getJ(`${BN}/klines?symbol=${s}USDT&interval=${tf}&limit=1000&endTime=${e}`);
+      if (!a.length) break; a.forEach(x => { const k = bk(x); m.set(k.t, k); }); e = a[0][0] - 1; if (e < start) break;
+    }
+    return done();
+  });
+}
+
+// ---------- canlı spot (WebSocket) ----------
+const ticks = new Map(), tape = [];
+let spotWs = null, filter = null;
+const tk = s => { let t = ticks.get(s); if (!t) { t = { s, last: 0, ch: 0, dir: 0, at: 0, win: [] }; ticks.set(s, t); } return t; };
+const watch = () => [...new Set([...MEMES, ...TC().coins, ...Object.keys(DC().w), 'BTC'])];
+function pill(id, txt, c) { $(id).textContent = txt; $(id).className = 'tag ' + c; }
+function connectSpot() {
+  pill('pSpot', 'spot: bağlanıyor', 'a');
+  let ws; try { ws = new WebSocket('wss://api.gateio.ws/ws/v4/'); } catch (e) { pill('pSpot', 'spot: açılamadı', 'r'); return; }
+  spotWs = ws;
+  ws.onopen = () => {
+    pill('pSpot', 'spot: canlı', 'g');
+    const p = watch().map(s => s + '_USDT'), t = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < p.length; i += 40) {
+      ws.send(JSON.stringify({ time: t, channel: 'spot.tickers', event: 'subscribe', payload: p.slice(i, i + 40) }));
+      ws.send(JSON.stringify({ time: t, channel: 'spot.trades', event: 'subscribe', payload: p.slice(i, i + 40) }));
+    }
+  };
+  ws.onmessage = e => {
+    let o; try { o = JSON.parse(e.data); } catch (_) { return; }
+    if (o.event !== 'update' || !o.result) return;
+    const rs = Array.isArray(o.result) ? o.result : [o.result];
+    for (const r of rs) {
+      const s = String(r.currency_pair || '').replace('_USDT', ''); if (!s) continue;
+      const t = tk(s), p = +r.last || +r.price, now = Date.now();
+      if (p) { if (t.last && p !== t.last) { t.dir = p > t.last ? 1 : -1; t.at = now; } t.last = p; }
+      if (o.channel === 'spot.tickers') { t.ch = +r.change_percentage || 0; }
+      else if (o.channel === 'spot.trades') {
+        const tr = { t: +r.create_time_ms || now, s, buy: r.side === 'buy', p: +r.price, u: +r.price * +r.amount };
+        tape.unshift(tr); if (tape.length > 400) tape.length = 400; t.win.push(tr);
+      }
+    }
+  };
+  ws.onclose = () => { pill('pSpot', 'spot: koptu, yeniden', 'r'); if (spotWs === ws) setTimeout(connectSpot, 3000); };
+  ws.onerror = () => {};
+}
+function resubscribe() { if (spotWs) { const w = spotWs; spotWs = null; try { w.close(); } catch (_) {} } connectSpot(); }
+setInterval(() => { const t = Math.floor(Date.now() / 1000);
+  if (spotWs?.readyState === 1) spotWs.send(JSON.stringify({ time: t, channel: 'spot.ping' }));
+  if (futWs?.readyState === 1) futWs.send(JSON.stringify({ time: t, channel: 'futures.ping' })); }, 15000);
+
+function renderLive() {
+  const now = Date.now();
+  for (const t of ticks.values()) while (t.win.length && t.win[0].t < now - 60000) t.win.shift();
+  const list = [...ticks.values()].filter(t => t.last).map(t => ({ ...t, b: t.win.filter(x => x.buy).reduce((a, x) => a + x.u, 0), sv: t.win.filter(x => !x.buy).reduce((a, x) => a + x.u, 0), n: t.win.length }))
+    .sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 18);
+  const B = list.reduce((a, x) => a + x.b, 0), Sv = list.reduce((a, x) => a + x.sv, 0), T = B + Sv;
+  $('press').textContent = T ? `son 60 sn · ALIŞ ${kfmt(B)} · SATIŞ ${kfmt(Sv)} · alıcılar %${Math.round(B / T * 100)}` : 'işlem bekleniyor…';
+  $('pb').style.width = (T ? B / T * 100 : 50) + '%'; $('ps').style.width = (T ? Sv / T * 100 : 50) + '%';
+  $('tpm').textContent = `${list.reduce((a, x) => a + x.n, 0)} işlem/dk · ${ticks.size} coin izleniyor`;
+  $('coins').innerHTML = list.map(t => {
+    const fl = now - t.at < 700 ? (t.dir > 0 ? 'flash-up' : 'flash-dn') : '', w = t.b + t.sv ? Math.round(t.b / (t.b + t.sv) * 100) : '-';
+    return `<tr data-s="${esc(t.s)}" style="cursor:pointer${filter === t.s ? ';background:#22d3ee14' : ''}"><td><b>$${esc(t.s)}</b></td><td class="n ${fl} ${t.dir > 0 ? 'g' : t.dir < 0 ? 'r' : ''}">${px(t.last)}</td><td class="n ${cls(t.ch)}">${t.ch >= 0 ? '+' : ''}${t.ch.toFixed(1)}%</td><td class="n">${w === '-' ? '-' : '%' + w}</td></tr>`;
+  }).join('') || '<tr><td colspan="4" class="faint">canlı veri bekleniyor…</td></tr>';
+  $('flt').textContent = filter ? `$${filter} ✕` : '';
+  const tp = (filter ? tape.filter(x => x.s === filter) : tape).slice(0, 30);
+  $('tape').innerHTML = tp.map(x => `<tr${x.u >= 2000 ? ' style="background:#f59e0b22"' : now - x.t < 1500 ? ` style="background:${x.buy ? '#22c55e1c' : '#ef44441c'}"` : ''}><td class="faint">${hms(x.t)}</td><td><b>$${esc(x.s)}</b></td><td class="${x.buy ? 'g' : 'r'}">${x.buy ? 'ALIŞ' : 'SATIŞ'}</td><td class="n">${px(x.p)}</td><td class="n ${x.buy ? 'g' : 'r'}">${x.u >= 2000 ? '🐋' : ''}${kfmt(x.u)}</td></tr>`).join('') || '<tr><td colspan="5" class="faint">işlem bekleniyor…</td></tr>';
+}
+$('coins').addEventListener('click', e => { const r = e.target.closest('tr[data-s]'); if (r) filter = filter === r.dataset.s ? null : r.dataset.s; });
+$('flt').addEventListener('click', () => { filter = null; });
+
+// ---------- canlı vadeli (funding) ----------
+const fut = new Map(); let futWs = null, futList = null, futInterval = {};
+async function loadFutList() {
+  try {
+    const a = await getJ(`${GA}/futures/usdt/contracts`);
+    a.forEach(c => { futInterval[c.name] = +c.funding_interval || 28800; });
+    futList = a.filter(c => !c.in_delisting && c.name.endsWith('_USDT')).map(c => c.name);
+  } catch (e) { futList = FUT_FALLBACK.map(s => s + '_USDT'); }
+}
+async function connectFut() {
+  if (!futList) await loadFutList();
+  pill('pFut', 'vadeli: bağlanıyor', 'a');
+  let ws; try { ws = new WebSocket('wss://fx-ws.gateio.ws/v4/ws/usdt'); } catch (e) { pill('pFut', 'vadeli: açılamadı', 'r'); return; }
+  futWs = ws;
+  ws.onopen = () => {
+    pill('pFut', 'vadeli: canlı', 'g');
+    const t = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < futList.length; i += 50) ws.send(JSON.stringify({ time: t, channel: 'futures.tickers', event: 'subscribe', payload: futList.slice(i, i + 50) }));
+  };
+  ws.onmessage = e => {
+    let o; try { o = JSON.parse(e.data); } catch (_) { return; }
+    if (o.channel !== 'futures.tickers' || o.event !== 'update' || !o.result) return;
+    for (const r of (Array.isArray(o.result) ? o.result : [o.result])) {
+      if (!r.contract) continue;
+      const rate = +(r.funding_rate ?? 0), ih = (futInterval[r.contract] || 28800) / 3600;
+      fut.set(r.contract, { c: r.contract, s: r.contract.replace('_USDT', ''), rate, ih, apr: Core.apr(rate, ih), mark: +r.mark_price || +r.last, last: +r.last || +r.mark_price, vol: +r.volume_24h_quote || 0, at: Date.now() });
+    }
+  };
+  ws.onclose = () => { pill('pFut', 'vadeli: koptu, yeniden', 'r'); if (futWs === ws) setTimeout(connectFut, 4000); };
+  ws.onerror = () => {};
+}
+
+// ---------- TREND (sanal) ----------
+let trData = {}, trSig = [], trLast = 0, trBusy = false, btcUp = null;
+async function trendRefresh() {
+  if (trBusy) return; trBusy = true;
+  const c = TC();
+  try {
+    for (const s of [...new Set([...c.coins, 'BTC'])]) { try { trData[s] = closedOnly(await candles(s, c.tf, 300), c.tf); } catch (e) {} }
+    const b = trData.BTC || [];
+    if (b.length > 210) { const e = Core.ema(b.map(k => k.c), 200); btcUp = b[b.length - 1].c > e[e.length - 1]; }
+    trSig = c.coins.map(s => {
+      const d = trData[s]; if (!d || d.length < 210) return { s, note: d ? 'veri az' : 'veri yok' };
+      const I = Core.ind(d, c.n), i = d.length - 1;
+      return { s, up: I.up(i), sig: I.signal(i), dist: (I.prevHigh[i] / d[i].c - 1) * 100, c: d[i].c, t: d[i].t, atr: I.atr[i] };
+    });
+    trLast = Date.now();
+  } finally { trBusy = false; }
+}
+function trendTick() {
+  const c = TC(), T = S.trend, f = fee(), now = Date.now();
+  for (const p of [...T.pos]) {
+    const live = ticks.get(p.s)?.last; if (!live) continue;
+    const sig = trSig.find(x => x.s === p.s);
+    p.peak = Math.max(p.peak, live);
+    if (sig?.atr) p.stop = Math.max(p.stop, p.peak - c.atr * sig.atr);
+    if (live <= p.stop) {
+      const pnl = p.qty * live * (1 - f) - p.cost;
+      T.pos.splice(T.pos.indexOf(p), 1); T.closed.unshift({ s: p.s, t: now, entry: p.entry, exit: live, pnl, why: 'iz süren stop' });
+      log(`Trend · SATIŞ $${p.s} ${px(p.entry)} → ${px(live)} · ${sgn(pnl)} (iz süren stop)`, cls(pnl));
+    }
+  }
+  if (btcUp !== true) return;
+  for (const x of trSig) {
+    if (!x.sig || T.pos.length >= c.max || T.pos.some(p => p.s === x.s) || T.bars[x.s] === x.t) continue;
+    const live = ticks.get(x.s)?.last; if (!live) continue;
+    const cash = c.budget + T.closed.reduce((a, q) => a + q.pnl, 0) - T.pos.reduce((a, q) => a + q.cost, 0);
+    const cost = Math.min(c.budget / c.max, cash * 0.98); if (cost < 5) continue;
+    T.bars[x.s] = x.t;
+    const stop = live - c.atr * x.atr;
+    T.pos.push({ s: x.s, t: now, entry: live, qty: cost * (1 - f) / live, cost, peak: live, stop });
+    log(`Trend · ALIŞ $${x.s} @ ${px(live)} · ${usd(cost)} · stop ${px(stop)} · ${c.n} mumluk zirve kırıldı`, 'g');
+  }
+  save();
+}
+
+// ---------- FUNDING (sanal) ----------
+function fundTick() {
+  const c = FC(), F = S.fund, f = fee(), ff = 0.0005, now = Date.now();
+  for (const p of [...F.pos]) {
+    const x = fut.get(p.c); if (!x) continue;
+    p.acc += p.qty * x.mark * x.rate * ((now - p.la) / (x.ih * 3600e3)); p.la = now;
+    if (x.apr < c.exit) p.low = p.low || now; else p.low = 0;
+    if (p.low && now - p.low > 3600e3) {
+      const pnl = p.qty * (x.last - p.es) + p.qty * (p.ep - x.mark) + p.acc - p.fees - p.qty * x.last * (f + ff);
+      F.pos.splice(F.pos.indexOf(p), 1); F.closed.unshift({ s: p.s, t: now, pnl, why: 'funding düştü' });
+      log(`Funding · HEDGE KAPANDI $${p.s} · toplanan ${sgn(p.acc)} · net ${sgn(pnl)}`, cls(pnl));
+    }
+  }
+  const cand = [...fut.values()].filter(x => now - x.at < 120e3 && x.vol >= 5e6 && x.apr >= c.min).sort((a, b) => b.apr - a.apr);
+  for (const x of cand) {
+    if (F.pos.length >= c.max) break; if (F.pos.some(p => p.c === x.c)) continue;
+    const cash = c.budget + F.closed.reduce((a, q) => a + q.pnl, 0) - F.pos.reduce((a, q) => a + q.cost, 0);
+    const n = Math.min(c.budget / c.max, cash * 0.98) / 2; if (n < 5) break;
+    const qty = n / x.last;
+    F.pos.push({ c: x.c, s: x.s, t: now, qty, cost: n * 2, es: x.last * 1.0005, ep: x.mark * 0.9995, acc: 0, la: now, fees: n * (f + ff), low: 0 });
+    log(`Funding · HEDGE AÇILDI $${x.s} · spot al + vadeli kısa · ${usd(n)} her bacak · yıllık %${x.apr.toFixed(1)}`, 'p');
+  }
+  save();
+}
+
+// ---------- DCA (sanal) ----------
+const dip = {};
+async function dipMult(s, price) {
+  const d = dip[s]; if (d && Date.now() - d.t < 6 * 3600e3) return price < d.avg * 0.9 ? 1.5 : 1;
+  try { const c = await candles(s, '1d', 31); const avg = c.slice(0, -1).reduce((a, k) => a + k.c, 0) / (c.length - 1); dip[s] = { t: Date.now(), avg }; return price < avg * 0.9 ? 1.5 : 1; }
+  catch (e) { return 1; }
+}
+const dcaStep = { daily: 864e5, weekly: 7 * 864e5, monthly: 30 * 864e5 };
+let dcaBusy = false;
+async function dcaTick(force = false) {
+  if (dcaBusy) return; const c = DC(), D = S.dca, now = Date.now();
+  const due = !D.last || now >= D.last + dcaStep[c.int]; if (!due && !force) return;
+  const inv = D.buys.reduce((a, b) => a + b.u, 0); if (inv + c.amt > c.max + 0.01) return;
+  const W = Object.entries(c.w), ws = W.reduce((a, [, w]) => a + w, 0); if (!ws) return;
+  if (W.some(([s]) => !ticks.get(s)?.last)) return;
+  dcaBusy = true;
+  try {
+    const parts = [];
+    for (const [s, w] of W) {
+      const p = ticks.get(s).last, m = await dipMult(s, p), u = c.amt * w / ws * m;
+      D.buys.push({ s, t: now, u, p: p * 1.001, q: u * (1 - fee()) / (p * 1.001) });
+      parts.push(`$${s} ${usd(u)}${m > 1 ? ' (düşüş bonusu x1,5)' : ''}`);
+    }
+    D.last = now; save();
+    log('DCA · ALIM ' + parts.join(' · '), 'c');
+  } finally { dcaBusy = false; }
+}
+$('dcNow').addEventListener('click', () => dcaTick(true));
+$('reset').addEventListener('click', () => {
+  if ($('reset').dataset.ok !== '1') { $('reset').dataset.ok = '1'; $('reset').textContent = 'Emin misiniz? Tekrar dokunun'; setTimeout(() => { $('reset').dataset.ok = ''; $('reset').textContent = 'Sanal portföyü sıfırla'; }, 4000); return; }
+  const cfg = S.cfg; S = fresh(); S.cfg = cfg; save(); $('reset').dataset.ok = ''; $('reset').textContent = 'Sanal portföyü sıfırla'; log('Sanal portföy sıfırlandı'); renderStrat();
+});
+
+// ---------- strateji ekranı ----------
+const statsHtml = (b, inv, val, pnl) => `<div><b>${usd(b)}</b><span>bütçe</span></div><div><b>${usd(inv)}</b><span>yatırılan</span></div><div><b>${usd(val)}</b><span>değer</span></div><div><b class="${cls(pnl)}">${sgn(pnl)}</b><span>k/z</span></div>`;
+function renderStrat() {
+  const tc = TC(), T = S.trend, fc = FC(), F = S.fund, dc = DC(), D = S.dca;
+  // trend
+  const trPos = T.pos.map(p => { const l = ticks.get(p.s)?.last || p.entry; return { ...p, l, v: p.qty * l }; });
+  const trInv = trPos.reduce((a, p) => a + p.cost, 0), trVal = trPos.reduce((a, p) => a + p.v, 0), trReal = T.closed.reduce((a, q) => a + q.pnl, 0);
+  $('trStats').innerHTML = statsHtml(tc.budget, trInv, trVal, trReal + trVal - trInv);
+  $('trSt').textContent = `${T.pos.length}/${tc.max} pozisyon · ` + (btcUp == null ? 'BTC verisi bekleniyor' : btcUp ? 'BTC trendde' : 'BTC trend altında (alım yok)');
+  $('trPos').innerHTML = trPos.map(p => `<tr><td><b>$${esc(p.s)}</b></td><td class="n">${px(p.entry)}</td><td class="n">${px(p.l)}</td><td class="n a">${px(p.stop)}</td><td class="n ${cls(p.v - p.cost)}">${pct((p.v / p.cost - 1) * 100)}</td></tr>`).join('') || '<tr><td colspan="5" class="faint">pozisyon yok — kırılım bekleniyor</td></tr>';
+  $('trSig').innerHTML = trSig.map(x => x.note ? `<tr><td>$${esc(x.s)}</td><td colspan="3" class="faint">${x.note}</td></tr>` :
+    `<tr><td><b>$${esc(x.s)}</b></td><td class="${x.up ? 'g' : 'r'}">${x.up ? '↑ yükseliş' : '↓ düşüş'}</td><td class="n ${x.sig ? 'g' : ''}">${x.sig ? 'KIRILIM' : pct(x.dist)}</td><td class="n">${px(x.c)}</td></tr>`).join('') || '<tr><td colspan="4" class="faint">mumlar indiriliyor…</td></tr>';
+  $('trUpd').textContent = trLast ? `${tc.tf} · güncellendi ${hms(trLast)}` : '';
+  // funding
+  const fuPos = F.pos.map(p => { const x = fut.get(p.c); const pnl = x ? p.qty * (x.last - p.es) + p.qty * (p.ep - x.mark) + p.acc - p.fees : p.acc - p.fees; return { ...p, pnl, apr: x?.apr }; });
+  const fuInv = fuPos.reduce((a, p) => a + p.cost, 0), fuOpen = fuPos.reduce((a, p) => a + p.pnl, 0), fuReal = F.closed.reduce((a, q) => a + q.pnl, 0);
+  $('fuStats').innerHTML = statsHtml(fc.budget, fuInv, fuInv + fuOpen, fuReal + fuOpen);
+  $('fuSt').textContent = `${F.pos.length}/${fc.max} hedge · ${fut.size} sözleşme izleniyor`;
+  $('fuPos').innerHTML = fuPos.map(p => `<tr><td><b>$${esc(p.s)}</b></td><td class="n">${usd(p.cost)}</td><td class="n g">${sgn(p.acc)}</td><td class="n">${p.apr == null ? '-' : '%' + p.apr.toFixed(1)}</td><td class="n ${cls(p.pnl)}">${sgn(p.pnl)}</td></tr>`).join('') || `<tr><td colspan="5" class="faint">hedge yok — yıllık %${fc.min} üzeri fırsat bekleniyor</td></tr>`;
+  $('fuTop').innerHTML = [...fut.values()].filter(x => x.vol >= 1e6).sort((a, b) => b.apr - a.apr).slice(0, 10).map(x => `<tr><td><b>${esc(x.c)}</b></td><td class="n ${cls(x.rate)}">${(x.rate * 100).toFixed(4)}%</td><td class="n ${x.apr >= fc.min ? 'g' : ''}">%${x.apr.toFixed(1)}</td><td class="n">${kfmt(x.vol)}</td></tr>`).join('') || '<tr><td colspan="4" class="faint">vadeli veri bekleniyor…</td></tr>';
+  // dca
+  const by = {}; for (const b of D.buys) { const o = by[b.s] || (by[b.s] = { q: 0, u: 0, n: 0 }); o.q += b.q; o.u += b.u; o.n++; }
+  const rows = Object.entries(by).map(([s, o]) => { const l = ticks.get(s)?.last || o.u / o.q; return { s, ...o, v: o.q * l }; });
+  const dInv = rows.reduce((a, r) => a + r.u, 0), dVal = rows.reduce((a, r) => a + r.v, 0);
+  $('dcStats').innerHTML = statsHtml(dc.max, dInv, dVal, dVal - dInv);
+  $('dcSt').textContent = D.last ? `son alım ${dt(D.last)} · sonraki ${dt(D.last + dcaStep[dc.int])}` : 'ilk alım veri gelince yapılacak';
+  $('dcPos').innerHTML = rows.map(r => `<tr><td><b>$${esc(r.s)}</b></td><td class="n">${r.q.toPrecision(5)}</td><td class="n">${px(r.u / r.q)}</td><td class="n">${usd(r.v)}</td><td class="n ${cls(r.v - r.u)}">${pct((r.v / r.u - 1) * 100)}</td></tr>`).join('') || '<tr><td colspan="5" class="faint">henüz alım yok</td></tr>';
+  // toplam
+  const inv = trInv + fuInv + dInv, val = trVal + fuInv + fuOpen + dVal, pnl = trReal + fuReal + (val - inv);
+  $('tVal').textContent = usd(tc.budget + fc.budget + pnl); $('tPnl').textContent = sgn(pnl); $('tPnl').className = cls(pnl);
+  $('tInv').textContent = usd(inv); $('tCnt').textContent = T.closed.length + F.closed.length + D.buys.length;
+}
+
+// ---------- testler ----------
+let testing = false;
+function runTest(btn, out, fn) {
+  $(btn).addEventListener('click', async () => {
+    if (testing) return; testing = true; $(btn).disabled = true;
+    const o = $(out); o.classList.remove('hidden'); o.textContent = 'başlıyor…';
+    try { o.innerHTML = await fn(m => { o.textContent = m; }); }
+    catch (e) { o.innerHTML = `<span class="r">Test başarısız: ${esc(e.message || e)}</span>`; }
+    finally { testing = false; $(btn).disabled = false; $(btn).textContent = 'Tekrar çalıştır'; }
+  });
+}
+const L = (t, c = '') => `<div class="${c}">${t}</div>`;
+runTest('btTrend', 'rTrend', async p => {
+  const c = TC(), days = c.tf === '1d' ? 1095 : 730, data = {};
+  for (const [i, s] of c.coins.entries()) { p(`${c.tf} mumlar indiriliyor ${i + 1}/${c.coins.length} · ${s}`); try { data[s] = await history(s, c.tf, days); } catch (e) {} }
+  if (Object.keys(data).length === 0) throw new Error('geçmiş veri indirilemedi (internet bağlantısını ya da erişimi kontrol edin)');
+  const btc = data.BTC || await history('BTC', c.tf, days);
+  p('hesaplanıyor…'); await new Promise(r => setTimeout(r, 30));
+  const r = Core.trendTest(data, btc, { btcFilter: true, maxPositions: c.max, breakout: c.n, atrMult: c.atr }, num(S.cfg.fee, 0.2));
+  const ln = (t, v) => `${t}: ${pct(v.total)} · ${v.trades} işlem · başarı %${Math.round(v.winRate)} · en büyük düşüş ${v.dd.toFixed(1)}% · ort. kazanç %${v.avgWin.toFixed(1)} / kayıp %${v.avgLoss.toFixed(1)}`;
+  const verdict = r.oos.trades < 3 ? 'Son dönemde çok az işlem var; sonuç anlamlı değil.' :
+    r.oos.total > 0 && r.oos.total > r.btcHold ? 'Görülmemiş veride de kârlı ve BTC tutmaktan iyi (geçmişte). Sanal izlemeye değer.' :
+    r.oos.total > 0 ? 'Görülmemiş veride kârlı ama sadece BTC tutmaktan kötü; asıl faydası düşüşlerde korumadır.' :
+    'Görülmemiş veride zararda: bu ayarla gerçek parayla kullanmayın.';
+  return L(`${r.coins} coin · ${c.tf} mum · ilk ${Math.round(r.inS.days)} gün ayar seçimi, son ${Math.round(r.oos.days)} gün görülmemiş veri`, 'faint') +
+    L(ln(`İlk dönemde en iyi (N=${r.inS.breakout}, ATR×${r.inS.atrMult})`, r.inS)) +
+    L(ln('→ AYNI AYAR SON DÖNEMDE', r.oos), cls(r.oos.total)) +
+    L(ln(`Sizin ayarınız son dönemde (N=${c.n}, ATR×${c.atr})`, r.def), cls(r.def.total)) +
+    L(`Aynı son dönemde sadece BTC tutmak: ${pct(r.btcHold)}`, 'faint') + L(verdict, 'a') +
+    L(`Getiri, bütçenin ${c.max} eşit parçaya bölündüğü varsayımıyla.`, 'faint');
+});
+runTest('btFund', 'rFund', async p => {
+  const c = FC(), hist = {};
+  let list = [];
+  try {
+    p('vadeli sözleşmeler (Gate.io)…');
+    const tks = await getJ(`${GA}/futures/usdt/tickers`);
+    list = tks.filter(t => String(t.contract).endsWith('_USDT')).sort((a, b) => (+b.volume_24h_quote || 0) - (+a.volume_24h_quote || 0)).slice(0, 25).map(t => t.contract);
+    for (const [i, k] of list.entries()) {
+      p(`funding geçmişi ${i + 1}/${list.length} · ${k}`);
+      try { hist[k.replace('_USDT', '')] = (await getJ(`${GA}/futures/usdt/funding_rate?contract=${k}&limit=300`)).map(x => [+x.t * 1000, +x.r]).sort((a, b) => a[0] - b[0]); } catch (e) {}
+    }
+    setRest('Gate.io');
+  } catch (e) {
+    p('Gate.io erişilemedi, Binance funding geçmişi deneniyor…');
+    for (const [i, s] of FUT_FALLBACK.slice(0, 25).entries()) {
+      p(`funding geçmişi ${i + 1}/25 · ${s}`);
+      try { hist[s] = (await getJ(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${s}USDT&limit=300`)).map(x => [+x.fundingTime, +x.fundingRate]); } catch (e2) {}
+    }
+    setRest('Binance (yedek)');
+  }
+  if (!Object.keys(hist).length) throw new Error('funding geçmişine bu tarayıcıdan ulaşılamadı');
+  const r = Core.fundingTest(hist, { maxPairs: c.max, minApr: c.min, exitApr: c.exit }, num(S.cfg.fee, 0.2));
+  if (!r) throw new Error('yeterli veri yok');
+  return L(`${r.coins} sözleşme · ${r.days} gün · giriş %${c.min}/yıl, çıkış %${c.exit}/yıl`, 'faint') +
+    L(`Strateji: toplam ${pct(r.total)} → yıllık ~${pct(r.apr)} (bütçenin tamamına göre)`, cls(r.total)) +
+    L(`Komisyon/kayma ${r.cost.toFixed(2)}% · coin değişimi ${r.switches} · eksi funding günü ${r.neg}`) +
+    L('En çok tutulan: ' + r.top.map(([s, n]) => `${esc(s)} (${n} gün)`).join(', ')) +
+    L('Spot–vadeli fiyat farkı (baz) değişimi ve tasfiye riski hesaba katılmaz.', 'faint');
+});
+runTest('btDca', 'rDca', async p => {
+  const c = DC(), daily = {};
+  for (const s of Object.keys(c.w)) { p(`günlük mumlar · ${s}`); try { daily[s] = await history(s, '1d', 400); } catch (e) {} }
+  if (!Object.keys(daily).length) throw new Error('geçmiş veri indirilemedi (internet bağlantısını ya da erişimi kontrol edin)');
+  const r = Core.dcaTest(daily, { amount: c.amt, interval: c.int, weights: c.w, maxTotal: c.max, dip: true }, num(S.cfg.fee, 0.2));
+  if (!r) throw new Error('yeterli veri yok (coin adlarını kontrol edin)');
+  return L(`${r.days} gün · ${r.buys} alım · ${usd(c.amt)}/alım`, 'faint') +
+    L(`Yatırılan ${usd(r.inv)} → bugünkü değer ${usd(r.value)} (${pct(r.pnl)})`, cls(r.pnl)) +
+    L(`Aynı parayı başta tek seferde yatırsaydı: ${pct(r.lumpPct)}`) + L(`En kötü an: yatırılanın ${pct(r.worst)}`) +
+    r.per.map(x => L(`  ${esc(x.s)}: ${usd(x.spent)} → ${usd(x.value)} (${pct((x.value / x.spent - 1) * 100)})`, 'faint')).join('') +
+    L('DCA kısa vadeli kâr için değildir; sonuç coinin o dönemdeki yönüne bağlıdır.', 'faint');
+});
+
+// ---------- döngüler ----------
+renderLog();
+connectSpot(); connectFut();
+trendRefresh();
+setInterval(() => { if (tab === 'live') renderLive(); }, 300);
+setInterval(() => { try { trendTick(); fundTick(); dcaTick(); } catch (e) { console.error(e); } if (tab === 'strat') renderStrat(); }, 3000);
+setInterval(trendRefresh, 15 * 60e3);
+setTimeout(() => { if (!fut.size) setRest(gateRest === false ? 'Binance (yedek)' : '-'); }, 15000);
+}
+
+</script>
+</body>
+</html>
